@@ -1,0 +1,91 @@
+# Blender MTL File: 'cone_destructive.blend'
+# Material Count: 1
+
+newmtl cone_amber
+Ns 250.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.80286 0.800000
+Ks 0.00000 0.00000 0.00000
+Ke 0.200000 0.200000 0.200000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd cone_amber.png
+
+#--------------------------------------
+# Blender MTL File: 'cone_destructive.blend'
+# Material Count: 1
+
+newmtl cone_red
+Ns 250.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.80286 0.800000
+Ks 0.00000 0.00000 0.00000
+Ke 0.200000 0.200000 0.200000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd cone_red.png
+
+#--------------------------------------
+# Blender MTL File: 'cone_destructive.blend'
+# Material Count: 1
+
+newmtl cone_red_dark
+Ns 250.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.80286 0.800000
+Ks 0.00000 0.00000 0.00000
+Ke 0.200000 0.200000 0.200000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd cone_red_dark.png
+
+#--------------------------------------
+# Blender MTL File: 'cone_destructive.blend'
+# Material Count: 1
+
+newmtl cone_yellow
+Ns 250.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.80286 0.800000
+Ks 0.00000 0.00000 0.00000
+Ke 0.200000 0.200000 0.200000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd cone_yellow.png
+
+#--------------------------------------
+# Material
+newmtl empty
+Ks 0.00000 0.00000 0.00000
+
+#--------------------------------------
+# Material
+newmtl hexagon
+Ns 250.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.80286 0.800000
+Ks 0.00000 0.00000 0.00000
+Ke 0.300000 0.300000 0.300000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd hexagon.png
+
+#--------------------------------------
+# Material
+newmtl hexagon_geo
+Ns 250.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.800000 0.80286 0.800000
+Ks 0.00000 0.00000 0.00000
+Ke 0.300000 0.300000 0.300000
+Ni 1.450000
+d 1.000000
+illum 2
+map_Kd hexagon_geo.png
+
+#--------------------------------------

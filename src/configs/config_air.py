@@ -1,0 +1,63 @@
+import numpy
+from DL import config_base
+# ----------------------------------------------------------------------------------------------------------------------
+class cnfg_experiment(config_base.cnfg_base):
+    folder_out = None
+    connection_flight_controller = 'http://127.0.0.1:5000'
+    # ==================================================================================================================
+    # SCENE
+    UE = '4'
+    SITL_obj_filename = '../scenes/s07_ground_leaflet/scene.obj'
+    SITL_empty_scene = '../scenes/s08_ground_leaflet_empty/scene.obj'
+    SITL_W,SITL_H = 640,480
+    SITL_home_X,SITL_home_Y,SITL_home_Z = -0.0, +0.0, +0.0
+    cam_pitch_deg = 0  # (-)ground (+)sky
+    fov_deg = 50
+    height_abs_BEV = 500
+    # ==================================================================================================================
+    # TARGET
+    v_max_target = 3.0
+    SITL_target_object_name = 'quad'
+    SITL_target_X, SITL_target_Y, SITL_target_Z = +100.0, +120.0, 12.0
+    circuit_target = 'clover'
+    # ==================================================================================================================
+    # PERCEPTION
+    do_detection = False                 #switch between real detector and SITL mocked detector
+    n_frames_target_ready = 6
+    # ==================================================================================================================
+    # PATH PLANNING
+    PID_name = 'follow'
+    v_max = v_max_target*3.0
+    v_rpm_max = 6.0
+    tol_hit_dist_meters = 3.0
+    elevation_above_target = 6
+    distance_xy_target = 50
+    tuner_period = 30
+    # ==================================================================================================================
+    # MISSIONS
+    mission = 'follow_me'              # manual | follow_me | circuit
+    mission_max_duration = 180
+    do_party = True
+    circuit = None
+    # ==================================================================================================================
+    # VISUALIZATION and REPORTING
+    BEV_mode = 'dynamic'
+    do_save_video = True
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

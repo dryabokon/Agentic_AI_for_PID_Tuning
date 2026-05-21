@@ -1,0 +1,122 @@
+╔══════════════════════════════════════════════════════════════════════════════════════════╗
+║                       AGENTIC AI FOR ADAPTIVE PID TUNING                                ║
+║                    Human-in-the-Loop + Real-time Deterministic                          ║
+╚══════════════════════════════════════════════════════════════════════════════════════════╝
+
+═══════════════════════════════════════════════════════════════════════════════════════════
+  OUTER LOOP  —  LLM Agent Cycle  (human-in-the-loop, per experiment session, ~10 laps)
+═══════════════════════════════════════════════════════════════════════════════════════════
+
+   ┌──────────────────────────────┐    structured      ┌────────────────────────────┐
+   │    ExperimentAnalyzer        │    diagnostics      │      LLM Agent (Claude)    │
+   │   (diagnostic schema)        │ ──────────────────► │                            │
+   │                              │                     │  • schema-grounded         │
+   │  • escape taxonomy           │  escape_rate        │    reasoning               │
+   │    FAR (diag < 10px)         │  phase distribution │  • causal NL explanation   │
+   │    CLOSE (diag >= 10px)      │  z/xy velocity ratio│  • interpretable output    │
+   │  • phase zone analysis       │  ev_at_escape_mean  │                            │
+   │    far / approaching /       │  lap_metrics[0..N]  └────────────────────────────┘
+   │    close / intercept         │                                  │
+   │  • lap success metrics       │                     natural language recommendation
+   │  • Z/XY velocity ratio       │                                  │
+   └──────────────────────────────┘                                  ▼
+              ▲                                         ┌────────────────────────────┐
+              │                                         │       Human Expert         │
+         post-run                                       │   (reviews & approves)     │
+       df_PID_ext.csv                                   └────────────────────────────┘
+       df_config.csv                                                  │
+       PID_params.py                                    edits PID_params_follow_me.py
+              │                                                       │
+              │                                                       ▼
+              │                                         ┌────────────────────────────┐
+              │         ┌─────────────────────────────► │        pid_params          │
+              │         │   live setattr() in-flight    │   kp_hor / kp_ver / kp_fwd │
+              │         │                               │   kd_hor / kd_ver / kd_fwd │
+              │         │                               │   ki_*  •  alpha_filter    │
+              │         │                               └────────────────────────────┘
+              │         │                                             │
+═════════════════════════════════════════════════════════════════════╪═══════════════════
+  INNER LOOP  —  Real-time Adaptive Control  (20 Hz;  tuning every 100 frames ≈ 5 sec)
+═════════════════════════════════════════════════════════════════════╪═══════════════════
+              │         │                                             │
+              │         │                                             ▼
+  ┌───────────┼─────────┼─────────────────────────────────────────────────────────────┐
+  │           │         │          RUNTIME SYSTEM                                     │
+  │           │         │                                                             │
+  │  ┌────────┼─────────┼─────────────────────────────────────────────────────────┐  │
+  │  │        │         │       SIMULATION ENVIRONMENT                            │  │
+  │  │        │         │   Gazebo SITL  +  ArduPilot  via  MAVROS / ROS2        │  │
+  │  │        │         │                                                         │  │
+  │  │  ┌─────────────────────────────────────────────────────────────────────┐  │  │
+  │  │  │  Target Vehicle  ──► UAV Camera view  ──► Grabber_GL (OpenGL)      │  │  │
+  │  │  │     (circuit)             YOLO                                      │  │  │
+  │  │  │                                              ROI = [x1, y1, x2, y2] │  │  │
+  │  │  └──────────────────────────────────────────────────┬──────────────────┘  │  │
+  │  │                                                      │                    │  │
+  │  │  ┌──────────────────────────────────────────────┐   │                    │  │
+  │  │  │  Controller  (ROS2 / MAVROS)                 │   │  ROI               │  │
+  │  │  │  • get_position() → pose + quaternion        │   │                    │  │
+  │  │  │  • get_velocity() → linear + angular XYZ    │   │                    │  │
+  │  │  │  • set_velocity() → /cmd_vel topic           │ ◄─┘                    │  │
+  │  │  └──────────────────────────────────────────────┘                        │  │
+  │  │                  │ velocity commands                                      │  │
+  │  └──────────────────┼────────────────────────────────────────────────────────┘  │
+  │                     │                                                            │
+  │                     │ ▲ set_velocity(v_xyz, v_yaw)                              │
+  │                     │ │                                                          │
+  │                     ▼ │                                                          │
+  │  ┌────────────────────────────────────────────────────────────────────────────┐  │
+  │  │  PID_Follow  —  evaluate_cmds(ROI)  @  20 Hz                              │  │
+  │  │                                                                            │  │
+  │  │   error_hor = (cx − W/2) / W            cmd = kp·e + ki·∫e + kd·(de/dt)  │  │
+  │  │   error_ver = (cy − H/2) / H      ──►  per axis: hor, ver, fwd           │  │
+  │  │   error_fwd = (th_diag − diag) / th_diag                                 │  │
+  │  │                                                                            │  │
+  │  │   edge-aware alpha filter  •  integral clamp  •  rate limiter             │  │
+  │  │   escape detected? → log NaN row  →  is_escape = 1                       │  │
+  │  └─────────────────────────────────────────┬──────────────────────────────────┘  │
+  │                    │                        │                                     │
+  │             frame log                 every 100 frames                           │
+  │             appended                  (≈ 5 sec)                                  │
+  │                    │                        │                                     │
+  │                    ▼                        ▼                                     │
+  │  ┌─────────────────────────┐   ┌────────────────────────────────────────────┐   │
+  │  │  _log_buffer            │   │  PID_Report  —  enrich_logs()              │   │
+  │  │  (frame-by-frame)       │   │                                            │   │
+  │  │  errors / cmds /        │──►│  zero-crossing count  →  oscillation       │   │
+  │  │  gains / escape flag /  │   │  error trend (Δ first vs last quarter)     │   │
+  │  │  lap_id / diag_filtered │   │  centering misalignment check              │   │
+  │  └─────────────────────────┘   │                                            │   │
+  │                                │  state per axis:                           │   │
+  │                                │    ok  /  need_gain  /  need_damping  /    │   │
+  │                                │    need_prevent_escape                      │   │
+  │                                └────────────────────────────┬───────────────┘   │
+  │                                          enriched df         │                   │
+  │                                                              ▼                   │
+  │                                ┌────────────────────────────────────────────┐   │
+  │                                │  PID_Tuner  —  do_tune(df_enriched)       │   │
+  │                                │                                            │   │
+  │                                │  need_damping    → ΔKp = −0.10            │   │
+  │                                │                    ΔKd = +0.02            │   │
+  │                                │  need_gain       → ΔKp = +0.05            │   │
+  │                                │  need_escape     → ΔKp = +0.08            │   │
+  │                                │  ok              → ΔKp = +0.05 (tighten)  │   │
+  │                                │  filter stuck?   → Δalpha_filter ± 0.02   │   │
+  │                                └─────────────────────────────┬──────────────┘   │
+  │                                      live setattr(pid_params) │                  │
+  │                                                               └──────────────────┼──►
+  │  ┌─────────────────────────────────────────────────────────────────────────────┐ │
+  │  │  shared_runs/NNN/                                                           │ │
+  │  │  df_PID_ext.csv  •  df_config.csv  •  PID_params.py  •  df_time.csv       │ │
+  │  └─────────────────────────────────────────────────────────────────────────────┘ │
+  │                    │                                                              │
+  └────────────────────┼──────────────────────────────────────────────────────────────┘
+                       │
+                       └──────────────────────────────────► ExperimentAnalyzer (outer loop)
+
+
+  LEGEND
+  ───────────────────────────────────────────────────────────────────────
+  ──►  data / control flow           ◄──  feedback / command return
+  ═══  loop boundary                 •    field or sub-step
+  @    execution rate                Δ    parameter delta (increment)

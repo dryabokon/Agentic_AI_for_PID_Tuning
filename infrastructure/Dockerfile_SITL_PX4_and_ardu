@@ -1,0 +1,107 @@
+#FROM ubuntu:22.04
+FROM ros:humble-ros-base-jammy
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+RUN find /etc/apt/sources.list.d -name "*ros*" -exec sudo mv {} {}.bak \; || true
+RUN sudo apt-get update && sudo apt-get install -y curl gnupg lsb-release && sudo apt-get clean
+RUN sudo apt-key del F42ED6FBAB17C654 || true
+RUN curl -sSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key | sudo tee /usr/share/keyrings/ros-archive-keyring.gpg > /dev/null && \
+    echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros2/ubuntu $(lsb_release -cs) main" | \
+    sudo tee /etc/apt/sources.list.d/ros2.list > /dev/null
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+ENV ROS_DISTRO=humble
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PATH="$PATH:/usr/lib/ccache"
+ENV PATH="$PATH:/~/.local/bin"
+ENV PATH="$PATH:/home/rosuser/.local/bin"
+ENV DISPLAY=:0
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
+ENV XDG_RUNTIME_DIR=/tmp/runtime-nvidia
+ENV NO_RUN=1
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+# Create a non-root user
+ARG USERNAME=rosuser
+ARG USER_UID=1000
+
+RUN set -eux; \
+    useradd --uid $USER_UID --create-home --user-group $USERNAME; \
+    echo "$USERNAME ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/$USERNAME; \
+    chmod 0440 /etc/sudoers.d/$USERNAME
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+USER $USERNAME
+WORKDIR /home/$USERNAME
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+# Install prerequisites
+RUN sudo apt-get update && sudo apt-get install -y \
+    mc \
+    procps \
+    sudo \
+    nano \
+    wget \
+    curl \
+    git \
+    unzip \
+    rsync \
+    tmux \
+    lsb-release \
+    python3-pip \
+    python3-dev  \
+    python3-pip  \
+    && sudo apt-get clean
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+#GUI support
+RUN sudo apt-get update && sudo apt-get install -y \
+	xdg-user-dirs \
+	pulseaudio \
+	x11-xserver-utils \
+    && sudo apt-get clean
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+#GUI support
+RUN sudo apt-get update && sudo apt-get install -y \
+    x11-apps \
+    libx11-dev \
+    libx11-xcb-dev \
+    libxcb1-dev \
+    libx11-6 \
+    libxext6 \
+    libxrender1 \
+    libxtst6 \
+    libxi6 \
+    && sudo apt-get clean
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+#ROS messaging support
+RUN sudo apt-get update && sudo apt-get install -y \
+    ros-humble-desktop \
+    ros-humble-rclpy \
+    ros-humble-geometry-msgs \
+    ros-humble-std-msgs \
+    ros-humble-mavros \
+    ros-humble-mavros-extras \
+    ros-humble-mavros-msgs \
+    python3-colcon-common-extensions \
+    && sudo apt-get clean
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+RUN pip install --upgrade pip && pip install pandas requests kconfiglib pyros-genmsg jinja2 jsonschema Flask[async,cors]
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+# Install GeographicLib datasets required by MAVROS
+RUN wget https://raw.githubusercontent.com/mavlink/mavros/master/mavros/scripts/install_geographiclib_datasets.sh
+RUN sudo chmod +x install_geographiclib_datasets.sh
+RUN sudo ./install_geographiclib_datasets.sh
+RUN rm install_geographiclib_datasets.sh
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+# Clone PX4 and build SITL
+WORKDIR /home/$USERNAME
+RUN git clone --depth 1 --recursive https://github.com/PX4/PX4-Autopilot.git
+WORKDIR /home/$USERNAME/PX4-Autopilot
+RUN make px4_sitl_default
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+RUN sudo apt update && sudo apt install -y iproute2 python-wxtools net-tools
+RUN pip install flask_restx flask_cors
+RUN pip install tabulate scikit-learn
+RUN pip install tqdm
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+#RUN pip install "msgpack<1.0" "msgpack-rpc-python==0.4.1"
+#RUN pip install --no-build-isolation git+https://github.com/microsoft/AirSim.git#subdirectory=PythonClient
+#RUN pip install scikit-image scikit-learn pyrr pyOpenGL glfw got10k waitress
+# --------------------------------------------------------------------------------------------------------------------------------------------------------------
+CMD ["bash"]
