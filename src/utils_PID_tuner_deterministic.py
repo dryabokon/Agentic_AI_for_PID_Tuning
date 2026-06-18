@@ -58,19 +58,17 @@ class PID_Tuner:
                     self._apply(kd_attr, _KD_UP, _KD_LO, _KD_HI, changes)
 
             elif state == 'need_gain':
-                far_target = fwd_err > 0.50
-                if far_target:
-                    self._apply(kp_attr, _KP_UP, _KP_LO, _KP_HI, changes)
-                elif centering_misaligned and suffix == 'fwd' and fwd_err > 0.30:  # relaxed: only block when very off-axis
+                if centering_misaligned and suffix == 'fwd':
                     self._apply(kp_attr, _KP_DOWN, _KP_LO, _KP_HI, changes)
                 else:
-                    self._apply(kp_attr, _KP_UP, _KP_LO, _KP_HI, changes)         # no CVE-decline back-off
-                    if tune_kd and self._read(row, 'cmd_sat_' + suffix) < 0.1:
+                    self._apply(kp_attr, _KP_UP, _KP_LO, _KP_HI, changes)
+                    far_target = fwd_err > 0.95
+                    if not far_target and tune_kd and self._read(row, 'cmd_sat_' + suffix) < 0.1:
                         self._apply(kd_attr, _KD_DOWN, _KD_LO, _KD_HI, changes)
 
             elif state == 'ok':
                 kp_step = _KP_UP * 2 if suffix == 'fwd' else _KP_UP               # push fwd harder when already ok
-                if not (centering_misaligned and suffix == 'fwd' and fwd_err > 0.30):
+                if not (centering_misaligned and suffix == 'fwd'):
                     self._apply(kp_attr, kp_step, _KP_LO, _KP_HI, changes)
 
         kd_hor_at_ceil   = float(getattr(self.pid_params, 'PID_kd_hor')) >= _KD_HI - _KD_UP

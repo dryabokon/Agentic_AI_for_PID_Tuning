@@ -8,7 +8,7 @@ class cnfg_experiment(config_base.cnfg_base):
     # SCENE
     UE = '4'
     SITL_obj_filename = '../scenes/s07_ground_leaflet/scene.obj'
-    SITL_empty_scene = '../scenes/s08_ground_leaflet_empty/scene.obj'
+    #SITL_empty_scene = '../scenes/s08_ground_leaflet_empty/scene.obj'
     SITL_W,SITL_H = 640,480
     SITL_home_X,SITL_home_Y,SITL_home_Z = -0.0, +0.0, +0.0
     cam_pitch_deg = 0  # (-)ground (+)sky
@@ -32,7 +32,7 @@ class cnfg_experiment(config_base.cnfg_base):
     tol_hit_dist_meters = 3.0
     elevation_above_target = 6
     distance_xy_target = 50
-    tuner_period = 30
+    tuner_period = 100
     # ==================================================================================================================
     # MISSIONS
     mission = 'follow_me'              # manual | follow_me | circuit

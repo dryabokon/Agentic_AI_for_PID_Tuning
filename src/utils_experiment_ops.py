@@ -23,6 +23,8 @@ import utils_planner_mission_2d
 import utils_UI_Flask
 from utils_missions import MissionManager
 # ----------------------------------------------------------------------------------------------------------------------
+import utils_video_saver
+# ----------------------------------------------------------------------------------------------------------------------
 class Experimentor():
     def __init__(self, folder_runs, config, pid_params):
         self.config = config
@@ -88,6 +90,11 @@ class Experimentor():
         self.UI = utils_UI_Flask.WebApp(self.config)
         threading.Thread(target=self.UI.run_web_server).start()
         print('[  UI   ] webapp:', self.UI.get_connection_string())
+
+        if self.config.do_save_video:
+            self.Saver = utils_video_saver.utils_video_saver(self.folder_output_current_experiment)
+        else:
+            self.Saver = None
 
         self.MissionManager = MissionManager(parent=self)
         self.print_summary()
@@ -180,6 +187,9 @@ class Experimentor():
 
         self.stop_event_SITL_grabber.set()
 
+        if self.Saver is not None:
+            self.Saver.save_captured_video()
+
         return
     # ----------------------------------------------------------------------------------------------------------------------
     def prepare_output_folder(self, recover_last_experiment=False):
@@ -206,6 +216,29 @@ class Experimentor():
 
         self.config.save_as_python_script(self.folder_output_current_experiment + 'config.py',class_name='cnfg_experiment')
         self.MissionPlanner2D.save_log()
+
+        # Save print_summary() insights to a summary.txt file and print to console
+        import utils_experiment_analysis
+        import contextlib
+        import io
+        try:
+            analyzer = utils_experiment_analysis.ExperimentAnalyzer(self.folder_runs)
+            summary_io = io.StringIO()
+            with contextlib.redirect_stdout(summary_io):
+                analyzer.print_summary(folder=self.folder_output_current_experiment)
+            summary_text = summary_io.getvalue()
+            
+            # Print to console
+            print(summary_text)
+            
+            # Save to summary.txt on disk
+            summary_file = os.path.join(self.folder_output_current_experiment, 'summary.txt')
+            with open(summary_file, 'w') as f:
+                f.write(summary_text)
+            print(f"Saved experiment insights to {summary_file}")
+        except Exception as e:
+            print(f"Warning: Failed to save summary insights to disk: {e}")
+
         self.MissionPlanner2D.PID.reset()
         self.MissionPlanner2D.PID.pid_params.save_as_python_script(self.folder_output_current_experiment + 'PID_params.py',class_name='pid_params')
 
@@ -224,12 +257,18 @@ class Experimentor():
     def grab_rect(self, for_yolo=True):
         rect = self.Grabber_SITL.get_rect()
         if rect is None: return None
-        left, top, right, bottom = min(rect[:, 0]), min(rect[:, 1]), max(rect[:, 0]), max(rect[:, 1])
-        if (left < 0 or left > self.Grabber_SITL.W or right < 0 or right > self.Grabber_SITL.W or top < 0 or top > self.Grabber_SITL.H or bottom < 0 or bottom > self.Grabber_SITL.H): return None
+        left = max(0.0, min(rect[:, 0]))
+        top = max(0.0, min(rect[:, 1]))
+        right = min(float(self.Grabber_SITL.W), max(rect[:, 0]))
+        bottom = min(float(self.Grabber_SITL.H), max(rect[:, 1]))
+        if left >= right or top >= bottom:
+            return None
 
         if self.position is not None and self.orientation_q is not None and self.target_current is not None:
             q = self.PathPlanner.evaluate_orientation(self.position,self.target_current)
-            if abs(self.PathPlanner.to_euler(q)[2]-self.PathPlanner.to_euler(self.orientation_q)[2])>numpy.pi/2:
+            diff = self.PathPlanner.to_euler(q)[2] - self.PathPlanner.to_euler(self.orientation_q)[2]
+            diff = (diff + numpy.pi) % (2 * numpy.pi) - numpy.pi
+            if abs(diff) > numpy.pi/2:
                 return None
 
         if for_yolo:

@@ -179,7 +179,7 @@ class PID_Follow():
         self._row_pending = None
         return
     # ----------------------------------------------------------------------------------------------------------------------
-    def evaluate_cmds(self,ROI):
+    def evaluate_cmds(self, ROI, pitch_rad=0.0, dist_xy=None):
 
         error_hor = self.evaluate_error_hor(ROI)
         error_ver = self.evaluate_error_ver(ROI)
@@ -282,6 +282,9 @@ class PID_Follow():
                              'diag_filtered': self.pid_params.diag_filtered,
                              'error_hor': self.pid_params.error_hor_filtered,
                              'error_ver': self.pid_params.error_ver_filtered,
+                             'error_ver_raw': error_ver,
+                             'error_ver_desired': 0.0,
+                             'pitch_rad': pitch_rad,
                              'error_fwd': self.pid_params.error_fwd_filtered,
                              'integral_hor': self.pid_params.integral_hor,
                              'integral_ver': self.pid_params.integral_ver,
@@ -307,7 +310,8 @@ class PID_Follow():
                              'max_d_fwd': self.pid_params.max_d_fwd,
                              'max_d_hor': self.pid_params.max_d_hor,
                              'max_d_ver': self.pid_params.max_d_ver,
-                             'is_escape': 0, 'lap_id': self.current_lap_id}
+                             'is_escape': 0, 'lap_id': self.current_lap_id,
+                             'party': int(getattr(self.pid_params, 'party', False))}
         self.req_id += 1
 
         return cmd_hor, cmd_ver, cmd_fwd
@@ -316,7 +320,7 @@ class PID_Follow():
         nan = float('nan')
         self._log_buffer.append({'id': self.req_id, 'time': pd.Timestamp.now().strftime("%H:%M:%S.%f")[:-4],
                                  'dt_raw': nan, 'dt': nan, 'diag_filtered': nan,
-                                 'error_hor': nan, 'error_ver': nan, 'error_fwd': nan,
+                                 'error_hor': nan, 'error_ver': nan, 'error_ver_raw': nan, 'error_ver_desired': nan, 'pitch_rad': nan, 'error_fwd': nan,
                                  'integral_hor': nan, 'integral_ver': nan, 'integral_fwd': nan,
                                  'd_error_hor': nan, 'd_error_ver': nan, 'd_error_fwd': nan,
                                  'cmd_hor': 0.0, 'cmd_ver': 0.0, 'cmd_fwd': 0.0,
@@ -324,9 +328,30 @@ class PID_Follow():
                                  'PID_kp_fwd': self.pid_params.PID_kp_fwd,
                                  'PID_kp_hor': self.pid_params.PID_kp_hor,
                                  'PID_kp_ver': self.pid_params.PID_kp_ver,
-                                 'is_escape': 1, 'lap_id': self.current_lap_id})
+                                 'is_escape': 1, 'lap_id': self.current_lap_id,
+                                 'party': int(getattr(self.pid_params, 'party', False))})
         self.req_id += 1
     # ----------------------------------------------------------------------------------------------------------------------
+    def log_search_frame(self, v_x, v_y, v_z, yaw_rate):
+        nan = float('nan')
+        v_max = self.config.v_max
+        xy_vel = (v_x**2 + v_y**2)**0.5
+        self._log_buffer.append({'id': self.req_id, 'time': pd.Timestamp.now().strftime("%H:%M:%S.%f")[:-4],
+                                 'dt_raw': nan, 'dt': nan, 'diag_filtered': nan,
+                                 'error_hor': nan, 'error_ver': nan, 'error_ver_raw': nan, 'error_ver_desired': nan, 'pitch_rad': nan, 'error_fwd': nan,
+                                 'integral_hor': nan, 'integral_ver': nan, 'integral_fwd': nan,
+                                 'd_error_hor': nan, 'd_error_ver': nan, 'd_error_fwd': nan,
+                                 'cmd_hor': 0.0, 'cmd_ver': 0.0, 'cmd_fwd': 0.0,
+                                 'set_velocity_XY': float(xy_vel / v_max) if v_max > 0 else 0.0,
+                                 'set_velocity_Z': float(v_z),
+                                 'set_velocity_yaw': float(yaw_rate),
+                                 'PID_kp_fwd': self.pid_params.PID_kp_fwd,
+                                 'PID_kp_hor': self.pid_params.PID_kp_hor,
+                                 'PID_kp_ver': self.pid_params.PID_kp_ver,
+                                 'is_escape': 1, 'lap_id': self.current_lap_id,
+                                 'party': int(getattr(self.pid_params, 'party', False))})
+        self.req_id += 1
+    # --------------------------------------------------------------------------------------------------------
     def evaluate_velocity_from_commands(self, yaw, pitch, v_max, v_rpm_max, cmd_hor, cmd_ver, cmd_fwd):
 
         theta = pitch * numpy.pi / 180.0
@@ -336,8 +361,8 @@ class PID_Follow():
         z_cmd  = -cmd_ver / max(cos_t, 0.50)      # Z only; 1/cos_t compensates pitch-foreshortened efficiency
 
         velocity_lin = v_max * numpy.array([xy_cmd * numpy.cos(yaw),
-                                            xy_cmd * numpy.sin(yaw),
-                                            z_cmd])
+                                             xy_cmd * numpy.sin(yaw),
+                                             z_cmd])
 
         velocity_yaw_rad_per_sec = cmd_hor * v_rpm_max * 2 * numpy.pi / 60
 
@@ -366,7 +391,7 @@ class PID_Follow():
             return 0.0, 0.0, True
         dt_raw = now - self.time_prev
         self.time_prev = now
-        reset = dt_raw > 0.5             # gap too large � treat as cold start
+        reset = dt_raw > 0.5             # gap too large  treat as cold start
         dt    = numpy.clip(dt_raw, 1e-3, 0.05)
         self.dt_log = dt
         self.dt_raw = dt_raw

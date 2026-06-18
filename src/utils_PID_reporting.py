@@ -4,7 +4,7 @@ import pandas as pd
 import tools_plot_v2
 import tools_draw_numpy
 # ----------------------------------------------------------------------------------------------------------------------
-_OSC_HI             = 4     # crossings per window  → need_damping
+_OSC_HI             = 2     # crossings per window  → need_damping (lowered to catch slow drone oscillations)
 _ESCAPE_ABS         = 2.5   # mean_err > tol * this → need_prevent_escape (large flat error near edge)
 _CVE_DECLINE        = 0.01  # meaningful CVE drop between windows
 _CENTERING_MISALIGN = 0.15  # centering radius > this → target too off-axis to chase fwd
@@ -29,7 +29,8 @@ class PID_Report():
 
     # ------------------------------------------------------------------------------------------------------------------
     def classify_state(self, osc, err_trend, mean_err, tol, axis):
-        if osc >= _OSC_HI:                                                  return 'need_damping'
+        osc_th = 2 if axis in ('ver', 'fwd') else 4
+        if osc >= osc_th:                                                  return 'need_damping'
         if axis != 'fwd' and mean_err > tol * _ESCAPE_ABS:                 return 'need_prevent_escape'  # large flat error near edge
         if axis != 'fwd' and mean_err > tol and err_trend > tol * 0.5:     return 'need_prevent_escape'  # meaningful growth while off-tolerance
         if mean_err > tol:                                                  return 'need_gain'

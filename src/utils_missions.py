@@ -299,10 +299,14 @@ class MissionManager():
             self.grab_and_process()
             self.parent.process_key(self.parent.UI.get_key())
 
-            if self.target_seized():
+            if self.parent.ROI is not None:
                 cnt_miss = 0
                 cnt_hit += 1
-                self.parent.MissionPlanner2D.mode = self.parent.MissionPlanner2D.mode_follow_target_air
+                if self.parent.MissionPlanner2D.mode == self.parent.MissionPlanner2D.mode_rotate_at_position:
+                    if self.target_seized():
+                        self.parent.MissionPlanner2D.mode = self.parent.MissionPlanner2D.mode_follow_target_air
+                else:
+                    self.parent.MissionPlanner2D.mode = self.parent.MissionPlanner2D.mode_follow_target_air
             else:
                 cnt_hit = 0
                 cnt_miss += 1
@@ -311,7 +315,9 @@ class MissionManager():
                     self.parent.MissionPlanner2D.PID.reset()
                 if cnt_miss > 15:
                     self.parent.MissionPlanner2D.mode = self.parent.MissionPlanner2D.mode_rotate_at_position
-                if cnt_miss >= 100:
+                # Differentiate timeout: allow a longer search during initial target acquisition
+                max_miss_frames = 1000 if not self.parent.MissionPlanner2D.target_seen_this_lap else 300
+                if cnt_miss >= max_miss_frames:
                     self.parent.MissionPlanner2D.mission_failed = True
                     break
 
@@ -361,7 +367,9 @@ class MissionManager():
             if n>0:
                 self.fly_to_default_z()
                 d = numpy.linalg.norm([self.parent.config.SITL_target_X, self.parent.config.SITL_target_Y])
-                self.parent.reset_target((self.parent.position[0] + d * numpy.cos(self.parent.yaws[-1]),self.parent.position[1] + d * numpy.sin(self.parent.yaws[-1]),self.parent.config.SITL_target_Z),rotate_deg=numpy.random.randint(0,361))
+                # Align target path initial orientation directly away from the drone
+                rotate_deg = int(self.parent.yaws[-1] * 180.0 / numpy.pi - 90.0) % 360
+                self.parent.reset_target((self.parent.position[0] + d * numpy.cos(self.parent.yaws[-1]),self.parent.position[1] + d * numpy.sin(self.parent.yaws[-1]),self.parent.config.SITL_target_Z),rotate_deg=rotate_deg)
                 lap_id = 1 + n_teleport_cycles - n
                 self.parent.MissionPlanner2D.PID.reset(lap_id=lap_id)
                 self.parent.Controller.set_lap_id(lap_id)
@@ -584,9 +592,10 @@ class MissionManager():
         if self.parent.MissionPlanner2D.party or self.parent.MissionPlanner2D.mission_failed:
             image = self.draw_after_party(image,is_party_success=self.parent.MissionPlanner2D.party)
 
-        self.parent.TP.tic('UI')
         if image is not None:
             self.parent.UI.set_image(image)
+            if self.parent.Saver is not None:
+                self.parent.Saver.append_frame(image)
         self.parent.TP.tic('UI')
 
         if time_idle is not None:

@@ -34,6 +34,9 @@ class MissionPlanner:
 
         self.search_left_right = -1
         self.ver_dir_at_escape = 0
+        self.diag_at_escape = 0.0
+        self.target_seen_this_lap = False
+        self.yaw_at_escape = 0.0
         self.msg_diag = ''
 
         self.cnt_miss = 0
@@ -69,6 +72,11 @@ class MissionPlanner:
         self.mode = mode
         self.cnt_miss = 0
         self.cnt_hit = 0
+        self.target_seen_this_lap = False
+        self.diag_at_escape = 0.0
+        self.yaw_at_escape = 0.0
+        self.search_yaw_offset = 0.0
+        self._search_time_prev = None
 
         return
     # ----------------------------------------------------------------------------------------------------------------------
@@ -89,14 +97,20 @@ class MissionPlanner:
             self.cnt_miss += 1
             if self.cnt_miss == 1:
                 self.ver_dir_at_escape = numpy.sign(self.pid_params.error_ver_filtered)
+                self.diag_at_escape = getattr(self.pid_params, 'diag_filtered', 0.0)
+                eye_drone, q = self.Controller.get_position()
+                _, _, yaw = self.to_euler(q)
+                self.yaw_at_escape = yaw
             self.PID.log_escape_frame()
             self.Tuner.req_id += 1
             if self.Tuner.req_id % self.config.tuner_period == 0:
-                self.df_log_reach = self.Reporter.enrich_logs(self.PID.df_log)
+                df_log = pd.DataFrame(self.PID._log_buffer) if self.PID._log_buffer else pd.DataFrame([])
+                self.df_log_reach = self.Reporter.enrich_logs(df_log)
                 changes, _ = self.Tuner.do_tune(self.df_log_reach)
                 self.msg_diag = 'escape ' + ('%s' % (' '.join(['%s:%+.2f(%+.2f)' % (n, nv, nv-ov) for n, ov, nv in changes if abs(nv-ov) > 0.01]) if changes else 'no changes'))
             return
 
+        self.target_seen_this_lap = True
         self.cnt_miss=0
         self.cnt_hit+=1
 
@@ -106,10 +120,11 @@ class MissionPlanner:
         eye_drone, q = self.Controller.get_position()
         roll, pitch, yaw = self.to_euler(q)
 
-        cmd_hor, cmd_ver,cmd_fwd = self.PID.evaluate_cmds(ROI)
-        if not ((self.PID.df_log_one is None) or (self.PID.df_log_one.empty)):
-            self.PID.df_log_one['target_distance_m'] = (numpy.linalg.norm(numpy.array(target_current) - numpy.array(eye_drone))) if target_current is not None else numpy.nan
-            self.PID.df_log_one['intercept_ready_rate'] = self.PID.intercept_ready_rate(ROI)
+        dist_xy = numpy.linalg.norm(numpy.array(target_current[:2]) - numpy.array(eye_drone[:2])) if target_current is not None else self.config.distance_xy_target
+        cmd_hor, cmd_ver,cmd_fwd = self.PID.evaluate_cmds(ROI, pitch_rad=pitch, dist_xy=dist_xy)
+        if self.PID._row_pending is not None:
+            self.PID._row_pending['target_distance_m'] = (numpy.linalg.norm(numpy.array(target_current) - numpy.array(eye_drone))) if target_current is not None else numpy.nan
+            self.PID._row_pending['intercept_ready_rate'] = self.PID.intercept_ready_rate(ROI)
 
         velocity_lin,velocity_yaw_rad_per_sec = self.PID.evaluate_velocity_from_commands(yaw, self.config.cam_pitch_deg + pitch * 180.0 / numpy.pi, self.config.v_max, self.config.v_rpm_max, cmd_hor, cmd_ver, cmd_fwd)
         self.Controller.set_velocity(velocity_lin, [0.0, 0.0, velocity_yaw_rad_per_sec])
@@ -117,7 +132,8 @@ class MissionPlanner:
 
         self.Tuner.req_id += 1
 
-        self.df_log_reach = self.Reporter.enrich_logs(self.PID.df_log)
+        df_log = pd.DataFrame(self.PID._log_buffer) if self.PID._log_buffer else pd.DataFrame([])
+        self.df_log_reach = self.Reporter.enrich_logs(df_log)
         if self.Tuner.req_id % self.config.tuner_period == 0:
 
             res_changes = []
@@ -133,8 +149,77 @@ class MissionPlanner:
         return
     # ----------------------------------------------------------------------------------------------------------------------
     def mission_rotate_at_position(self,ROI):
-        v_z = -self.ver_dir_at_escape * self.config.v_max * 0.3
-        self.Controller.set_velocity([0.0, 0.0, v_z], [0, 0, self.search_left_right * self.config.v_rpm_max * 2 * numpy.pi / 60])
+        eye_drone, q = self.Controller.get_position()
+        roll, pitch, yaw = self.to_euler(q)
+
+        now = time.time()
+        if self._search_time_prev is None:
+            dt = 0.05
+        else:
+            dt = now - self._search_time_prev
+        self._search_time_prev = now
+
+        if not self.target_seen_this_lap:
+            # Initial search: rotate in place, but pause if target is in view to allow lock-on.
+            # Also, climb/descend towards the desired tracking altitude (18m) so we don't get stuck at teleport altitude.
+            v_fwd = 0.0
+            yaw_factor = 0.0 if ROI is not None else 0.6
+            
+            desired_z = self.config.SITL_target_Z + self.config.elevation_above_target
+            current_z = eye_drone[2]
+            z_err = desired_z - current_z
+            if abs(z_err) > 1.0:
+                v_z = numpy.sign(z_err) * self.config.v_max * 0.4
+            else:
+                v_z = 0.0
+                
+            fly_yaw = yaw
+            yaw_rate = self.search_left_right * self.config.v_rpm_max * 2 * numpy.pi / 60 * yaw_factor
+        elif self.ver_dir_at_escape != 0:
+            # Linear Vertical Recovery (LVR): fly straight along escape yaw heading and climb/descend directly
+            v_fwd = self.config.v_max * 0.5
+            v_z = -self.ver_dir_at_escape * self.config.v_max * 0.4
+
+            # Clamp altitude during search to avoid climbing/descending out of bounds
+            current_z = eye_drone[2]
+            if v_z > 0.0 and current_z >= 22.0:
+                v_z = 0.0
+            elif v_z < 0.0 and current_z <= 5.0:
+                v_z = 0.0
+
+            fly_yaw = self.yaw_at_escape
+            yaw_rate = 0.0
+        else:
+            # Helical spiral search along escape heading for horizontal escapes
+            diag = getattr(self, 'diag_at_escape', 0.0)
+            if diag < 40.0:
+                fwd_factor = 0.40
+                yaw_factor = 0.4
+            elif diag > 80.0:
+                fwd_factor = 0.05
+                yaw_factor = 0.8
+            else:
+                ratio = (diag - 40.0) / 40.0
+                fwd_factor = 0.40 - 0.35 * ratio
+                yaw_factor = 0.4 + 0.4 * ratio
+
+            v_fwd = self.config.v_max * fwd_factor
+            v_z = 0.0
+
+            # Curve flight path heading in escape direction to stay on clover loops
+            self.search_yaw_offset += self.search_left_right * dt * 0.15
+            fly_yaw = self.yaw_at_escape + self.search_yaw_offset
+            # Wrap yaw to [-pi, pi]
+            fly_yaw = (fly_yaw + numpy.pi) % (2 * numpy.pi) - numpy.pi
+            yaw_rate = self.search_left_right * self.config.v_rpm_max * 2 * numpy.pi / 60 * yaw_factor
+
+        v_x = v_fwd * numpy.cos(fly_yaw)
+        v_y = v_fwd * numpy.sin(fly_yaw)
+
+        self.Controller.set_velocity([v_x, v_y, v_z], [0.0, 0.0, yaw_rate])
+
+        # Log search telemetry
+        self.PID.log_search_frame(v_x, v_y, v_z, yaw_rate)
         return
     # ----------------------------------------------------------------------------------------------------------------------
     def is_complete(self):
@@ -175,4 +260,14 @@ class MissionPlanner:
         elif self.mode == self.mode_rotate_at_position    :self.mission_rotate_at_position(ROI)
 
         return
+
+    # ----------------------------------------------------------------------------------------------------------------------
+    @property
+    def party(self):
+        return getattr(self.pid_params, 'party', False)
+
+    @party.setter
+    def party(self, value):
+        self.pid_params.party = value
+    # ----------------------------------------------------------------------------------------------------------------------
     # ----------------------------------------------------------------------------------------------------------------------
