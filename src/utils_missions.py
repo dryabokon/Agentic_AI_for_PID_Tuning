@@ -52,7 +52,8 @@ class MissionManager():
     # ----------------------------------------------------------------------------------------------------------------------
     def takeoff_quad(self):
         self.takeoff_time_start = time.time()
-        self.takeoff_Z_start = self.parent.Controller.get_position()[0][2]
+        pos = self.parent.Controller.get_position()[0]
+        self.takeoff_Z_start = pos[2] if pos is not None else 0.0
         self.parent.Controller.set_mode("AUTO.TAKEOFF")     # try "GUIDED" for ArduPilot
         time.sleep(0.5)
         attempts = 3
@@ -61,10 +62,7 @@ class MissionManager():
             time.sleep(1.0)
             attempts -= 1
 
-        if self.parent.Controller.name == 'Native':
-            self.parent.Controller.takeoff()
-
-        #self.parent.Controller.takeoff() #call also for ArduPilot
+        self.parent.Controller.takeoff()
 
         return
     # ----------------------------------------------------------------------------------------------------------------------
@@ -79,7 +77,10 @@ class MissionManager():
 
         Zs = [p[2] for p in self.parent.positions[-20:]]
         Z_local_variance = numpy.std(Zs)
-        delta_Z = self.takeoff_Z_start - self.parent.Controller.get_position()[0][2]
+        pos = self.parent.Controller.get_position()[0]
+        if pos is None:
+            return False
+        delta_Z = self.takeoff_Z_start - pos[2]
 
         if self.parent.Controller.name == 'Native' and abs(delta_Z)>=5.0:
             return True
@@ -448,7 +449,10 @@ class MissionManager():
 
         if not brief_info:
             eye_drone, q = self.parent.Controller.get_position()
+            if eye_drone is None or q is None:
+                return msg_header, msg_ego1, msg_ego2, msg_target, msg_mission, msg_diag
             velocity_linear, velocity_angular = self.parent.Controller.get_velocity()
+            if velocity_linear is None: velocity_linear = numpy.zeros(3)
             roll_drone, pitch_drone, yaw_drone = self.parent.PathPlanner.to_euler(q)
             msg_ego1 = 'ypr=(%.1f, %.1f, %.1f) fov = %d cam pitch = %d' % (yaw_drone * 180 / numpy.pi,pitch_drone * 180 / numpy.pi,roll_drone * 180 / numpy.pi, self.parent.config.fov_deg,self.parent.config.cam_pitch_deg)
             msg_ego2 = 'eye=(%.1f, %.1f, %.1f) | V = %.1f m/s | Vmax = %.1f m/s' % (eye_drone[0], eye_drone[1], eye_drone[2],numpy.linalg.norm(velocity_linear),self.parent.config.v_max)
@@ -533,6 +537,8 @@ class MissionManager():
 
         self.parent.TP.tic('grab')
         self.parent.position, self.parent.orientation_q = self.parent.Controller.get_position()
+        if self.parent.position is None or self.parent.orientation_q is None:
+            return None
         self.parent.positions.append(self.parent.position)
         self.parent.target_current = self.parent.Grabber_SITL.get_target_position()
         if self.parent.target_current is not None:

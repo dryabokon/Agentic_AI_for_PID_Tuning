@@ -2,32 +2,36 @@ from DL import config_base
 # ----------------------------------------------------------------------------------------------------------------------
 class pid_params(config_base.cnfg_base):
     folder_out = None
-    alpha_filter     = 0.05  # smooth hor/ver tracking
-    alpha_filter_fwd = 0.05  # smooth fwd, avoid overshooting close target
+    alpha_filter     = 0.150  # fast, responsive hor/ver tracking
+    alpha_filter_fwd = 0.220  # fast forward closing response
 
-    th_intercept_started = 0.05
-    th_intercept_complete = 0.25
+    # Scale-matched intercept detection thresholds for 10 m/s target pursuit
+    th_intercept_started = 0.02
+    th_intercept_complete = 0.10
+
+    # Proportional Navigation (PN) Navigation Constant
+    N_nav = 4.5
 
     # hor
-    PID_tol_hor = 0.05
-    PID_kp_hor = 1.20
-    PID_kd_hor = 0.0
+    PID_tol_hor = 0.02
+    PID_kp_hor = 1.200
+    PID_kd_hor = 0.100
     PID_ki_hor = 0.0
-    max_d_hor = 2.0
+    max_d_hor = 3.0
 
     # ver
-    PID_tol_ver = 0.05
-    PID_kp_ver = 1.20
-    PID_kd_ver = 0.06
+    PID_tol_ver = 0.02
+    PID_kp_ver = 1.200
+    PID_kd_ver = 0.390
     PID_ki_ver = 0.0
-    max_d_ver = 1.0
+    max_d_ver = 1.5
 
-    # fwd — loose tol, some kd to prevent crash into close target
-    PID_tol_fwd = 0.05
-    PID_kp_fwd = 0.85
-    PID_kd_fwd = 0.0
+    # fwd — strong forward closing gain for 10 m/s pursuit
+    PID_tol_fwd = 0.02
+    PID_kp_fwd = 2.000
+    PID_kd_fwd = 0.050
     PID_ki_fwd = 0.0
-    max_d_fwd = 3.0
+    max_d_fwd = 4.0
 
     cmd_hor_prev = 0.0
     cmd_ver_prev = 0.0

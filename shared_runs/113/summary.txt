@@ -1,0 +1,38 @@
+
+============================================================
+Experiment 113  (971 frames, 56.7 s)
+  10:59:54.68 -> 11:01:26.75
+
+Config:  v_max=7.5 | v_max_target=3.0 | circuit=clover
+Diag:    nan -> 59.6 px
+Intercept: 1/2 laps captured  |  frames: 241 started / 1 complete
+
+Phases:  far=61.0%  approaching=27  close=None  intercept=None
+Rate:    mean=0.9 px/s  last50=2.1 px/s
+
+Errors:  hor=0.033  ver=0.158  fwd=0.938
+Edge:    ver=79 frames (8.1%)  hor=6 (0.6%)
+Veloc:   XY=0.641  Z=1.878  Z/XY=2.93  |Z|>2: 440 frames
+
+Tuner (9 firings):
+  kp_fwd: 2.0 -> 0.75  (7 steps)
+  kp_hor: 1.2 -> 1.2  (0 steps)
+  kp_ver: 1.2 -> 1.2  (0 steps)
+
+States:  fwd=need_gain  hor=need_gain  ver=need_damping  misaligned=True  CVE=0.003
+
+Laps (2 total):
+ lap_id  duration_sec party_YN  escape_rate  mean_error_hor  mean_error_ver  mean_error_fwd  lock_on_frames
+      1          53.1        Y        0.374           0.034           0.162           0.940             929
+      2           3.6        N        0.119           0.021           0.096           0.898              42
+
+Diagnosis:
+  [INFO] intercept success rate: 1/2 laps captured
+  [WARN] error_ver mean=0.158 > 0.15 -- vertical misalignment throttling cmd_fwd (79/971 frames = 8.1% in edge-suppress zone)
+  [WARN] Z dominates XY: 1.88 vs 0.64 (ratio 2.9x) -- altitude correction outweighs forward pursuit
+  [INFO] kp_fwd=0.75 -- still below 2.50 ceiling, needs longer run to converge
+  [INFO] 61.0% frames in far zone (catch mode, target near-invisible)
+  [INFO] final states: hor=need_gain, ver=need_damping, fwd=need_gain
+  [INFO] centering_misaligned=True -- forward pursuit was gated at end
+  [INFO] escapes: 4 FAR (diag<10px, ev=-0.33) / 2 CLOSE (diag>=10px) -- FAR dominant -> raise kp_ver or slow kp_fwd
+

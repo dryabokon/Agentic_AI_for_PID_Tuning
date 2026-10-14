@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentic Control in Physical AI</title>
+<style>
+  :root {
+    --bg: #f4f4f2;
+    --stage: #ffffff;
+    --ink: #1c1c1c;
+    --muted: #6b6b6b;
+    --accent: #1f5fbf;
+    --line: #dcdcd8;
+    --accent-soft: rgba(31,95,191,.12);
+    --warn: #c8551b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif; overflow: hidden; }
+
+  /* 16:9 stage, scaled to fit the window */
+  #stage { position: absolute; left: 50%; top: 50%; width: 1600px; height: 900px;
+    transform-origin: center center; background: var(--stage);
+    box-shadow: 0 2px 24px rgba(0,0,0,.08); }
+
+  .slide { position: absolute; inset: 0; padding: 100px 100px 80px; display: none;
+    flex-direction: column; }
+  .slide.active { display: flex; }
+
+  h1 { font-size: 76px; font-weight: 700; line-height: 1.1; letter-spacing: -0.5px; }
+  h2 { font-size: 52px; font-weight: 700; margin-bottom: 28px; }
+  .lead { font-size: 38px; line-height: 1.35; }
+  .lead b { color: var(--ink); }
+  .muted { color: var(--muted); }
+
+  /* title and closing slides */
+  .center { justify-content: center; }
+  .title .lead { margin-top: 36px; max-width: 1250px; }
+  .byline { margin-top: 70px; font-size: 24px; color: var(--muted); }
+  .bar { width: 120px; height: 8px; background: var(--accent); margin-bottom: 40px; }
+
+  /* diagram slides */
+  .figure { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .figure img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .caption { font-size: 30px; text-align: center; margin-top: 22px; line-height: 1.4; }
+  .caption b { color: var(--ink); }
+
+  .loops { display: flex; gap: 60px; justify-content: center; margin-top: 22px; font-size: 28px; }
+
+  /* demo slide */
+  .video { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+    border-radius: 6px; overflow: hidden; }
+  .video video, .video .poster { width: 100%; height: 100%; object-fit: contain; background: var(--stage); }
+  .placeholder { color: #bbb; font-size: 34px; text-align: center; line-height: 1.6; }
+  .placeholder code { color: #fff; font-size: 26px; }
+
+  /* result slide */
+  .result { flex: 1; min-height: 0; display: flex; gap: 70px; align-items: center; }
+  .result .figure { flex: 1.15; height: 100%; }
+  .compare { flex: 1; display: flex; flex-direction: column; gap: 40px; }
+  .stat { border-top: 2px solid var(--line); padding-top: 18px; }
+  .stat .label { font-size: 26px; color: var(--muted); }
+  .stat .num { font-size: 80px; font-weight: 700; line-height: 1.1; }
+  .stat.win .num { color: var(--accent); }
+  .stat .unit { font-size: 44px; font-weight: 400; color: var(--muted); }
+  .stat .hl { color: var(--accent); }
+
+
+  /* problem slide */
+  .problem { flex: 1; min-height: 0; display: flex; gap: 60px; align-items: center; margin-bottom: 10px; }
+  .problem figure { margin: 0; }
+  .problem figcaption { font-size: 26px; text-align: center; margin-top: 10px; }
+  .problem figcaption b { color: var(--ink); }
+  .cam { flex: 1.15; }
+  .cam svg { width: 100%; height: auto; display: block; }
+  .plots { flex: 1; display: flex; flex-direction: column; gap: 18px; }
+  .plots svg { max-height: 170px; }
+  .plots svg { width: 100%; height: auto; display: block; }
+  .plots figcaption { text-align: left; margin-top: 4px; }
+  .case { background: #f1f1ef; border-radius: 12px; padding: 14px 22px 16px; }
+  .legend { font-size: 22px; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+  .legend span.lg-t, .legend span.lg-d { display: inline-block; width: 34px; height: 0; margin-left: 14px; }
+  .legend span.lg-t { border-top: 3px dashed #9a9a9a; margin-left: 0; }
+  .legend span.lg-d { border-top: 4px solid var(--warn); }
+  .svg-label { font-size: 22px; font-weight: 600; font-family: inherit; }
+  .svg-small { font-size: 17px; fill: var(--muted); font-family: inherit; }
+
+  /* comparison table */
+  table.cmp { width: 100%; border-collapse: collapse; font-size: 28px; }
+  table.cmp th { font-size: 20px; font-weight: 600; color: var(--muted); text-align: left;
+    padding: 0 14px 14px; border-bottom: 2px solid var(--line); }
+  table.cmp td { padding: 22px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  table.cmp td:first-child { color: var(--muted); }
+  table.cmp .pct { display: inline-block; width: 90px; }
+  .meter { display: inline-block; width: 150px; height: 14px; background: var(--line);
+    border-radius: 7px; vertical-align: middle; overflow: hidden; }
+  .meter i { display: block; height: 100%; background: #9a9a9a; }
+  table.cmp tr.ours td { color: var(--accent); font-weight: 700; font-size: 34px; }
+  table.cmp tr.ours .tag { font-weight: 400; font-size: 24px; }
+  table.cmp tr.ours .meter i { background: var(--accent); }
+  .note { font-size: 20px; color: var(--muted); margin-top: 16px; }
+  table.runs { font-size: 28px; }
+  table.runs td { padding: 14px 14px; }
+  table.runs td:first-child { color: var(--ink); font-weight: 600; }
+  table.runs td:nth-child(2) { color: var(--muted); }
+  table.runs .pct { width: 90px; }
+  table.runs .pctn { display: inline-block; width: 70px; margin-left: 14px; color: var(--muted); }
+  table.runs tr.long td { font-weight: 700; }
+  table.runs tr.long .meter i { background: var(--accent); }
+  .takeaways { display: flex; gap: 40px; margin-top: 36px; }
+  .takeaways div { flex: 1; border-top: 2px solid var(--line); padding-top: 16px; }
+  .takeaways b { display: block; font-size: 32px; line-height: 1.2; }
+  .takeaways span { display: block; font-size: 22px; color: var(--muted); margin-top: 8px; line-height: 1.35; }
+
+  /* why it matters */
+  .statement { font-size: 40px; line-height: 1.35; margin-bottom: 40px; }
+  .value { display: grid; grid-template-columns: 1fr 1fr; gap: 34px 70px; }
+  .value div { border-top: 2px solid var(--line); padding-top: 16px; }
+  .value b { display: block; font-size: 34px; }
+  .value span { display: block; font-size: 25px; color: var(--muted); margin-top: 8px; line-height: 1.35; }
+  .next-line { margin-top: auto; font-size: 26px; color: var(--muted); }
+
+  /* summary */
+  ul.points { list-style: none; margin-top: 10px; }
+  ul.points li { font-size: 40px; line-height: 1.3; padding: 18px 0 18px 40px; position: relative;
+    border-bottom: 1px solid var(--line); }
+  ul.points li::before { content: ""; position: absolute; left: 0; top: 40px; width: 16px; height: 16px;
+    background: var(--muted); }
+  ul.points .sub { display: block; font-size: 28px; color: var(--muted); margin-top: 6px; }
+  ul.points li.next { color: var(--muted); font-size: 32px; border-bottom: none; }
+
+  /* running header with the paper title */
+  #header { position: absolute; left: 0; right: 0; top: 0; height: 56px; padding: 0 100px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--line); font-size: 18px; color: var(--muted); z-index: 1; }
+  #header b { color: var(--ink); font-weight: 600; }
+  #stage.on-title #header, #stage.on-title #pageno { display: none; }
+  #pageno { position: absolute; right: 100px; bottom: 30px; font-size: 20px; color: var(--muted); }
+  .subtitle { font-size: 40px; font-weight: 400; color: var(--muted); margin-top: 18px; }
+
+  /* chrome */
+  #progress { position: fixed; left: 0; bottom: 0; height: 4px; background: var(--accent);
+    transition: width .2s; }
+  #hint { position: fixed; left: 18px; bottom: 12px; font-size: 13px; color: var(--muted); opacity: .7; }
+  body.fs #hint { display: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="pageno"></div>
+  <header id="header">
+    <span><b>Agentic Control in Physical AI:</b> A Dual-Loop Framework for UAV Target Pursuit</span>
+    <span>D. Ryabokon</span>
+  </header>
+
+  <!-- 1 · Title -->
+  <section class="slide title center">
+    <div class="bar"></div>
+    <h1>Agentic Control in Physical AI</h1>
+    <p class="subtitle">A Dual-Loop Framework for UAV Target Pursuit</p>
+    <p class="lead">A drone chases a moving target by camera.<br>An AI agent tunes its controller between flights.</p>
+    <p class="byline">D. Ryabokon · Institute of Information Technologies and Systems, NAS of Ukraine</p>
+  </section>
+
+  <!-- 2 · Problem -->
+  <section class="slide">
+    <h2>The problem</h2>
+    <p class="lead">Fixed PID gains cannot fit every turn. <b>The gains must adapt.</b></p>
+    <div class="problem">
+      <figure class="cam">
+        <svg viewBox="0 0 640 400" role="img" aria-label="Camera frame: the target must stay inside the small zone at the center">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0,0 L10,5 L0,10 z" fill="var(--warn)"/>
+            </marker>
+          </defs>
+          <rect x="20" y="20" width="600" height="340" rx="10" fill="#f7f7f5" stroke="var(--ink)" stroke-width="3"/>
+          <text x="36" y="50" class="svg-small">camera frame</text>
+          <line x1="320" y1="40" x2="320" y2="340" stroke="var(--line)" stroke-width="2"/>
+          <line x1="40" y1="190" x2="600" y2="190" stroke="var(--line)" stroke-width="2"/>
+          <rect x="290" y="173" width="60" height="34" fill="rgba(0,0,0,.05)" stroke="#9a9a9a" stroke-width="3" stroke-dasharray="8 6"/>
+          <text x="320" y="238" text-anchor="middle" class="svg-label" fill="var(--muted)">keep it here · ±5%</text>
+          <!-- the target and its bounding box -->
+          <rect x="430" y="92" width="76" height="48" fill="none" stroke="var(--warn)" stroke-width="3"/>
+          <g transform="translate(468,116)" fill="var(--ink)">
+            <rect x="-14" y="-4" width="28" height="8" rx="3"/>
+            <circle cx="-18" cy="-8" r="6" fill="none" stroke="var(--ink)" stroke-width="2.5"/>
+            <circle cx="18" cy="-8" r="6" fill="none" stroke="var(--ink)" stroke-width="2.5"/>
+          </g>
+          <text x="468" y="80" text-anchor="middle" class="svg-label" fill="var(--warn)">target</text>
+          <path d="M512,118 C560,110 585,80 600,52" fill="none" stroke="var(--warn)" stroke-width="3" marker-end="url(#arr)"/>
+          <path d="M428,128 Q370,165 356,180" fill="none" stroke="#9a9a9a" stroke-width="2.5" stroke-dasharray="5 5"/>
+        </svg>
+        <figcaption>Hold the target in the center <b>for 3 s</b>, <b>5–7 m</b> away</figcaption>
+      </figure>
+      <div class="plots">
+        <figure class="case">
+          <svg viewBox="0 0 520 180" role="img" aria-label="Too soft: the drone path lags behind the target and the gap grows">
+            <polyline points="40.0,100.0 42.2,98.0 44.4,96.0 46.6,94.1 48.8,92.1 51.0,90.1 53.2,88.2 55.4,86.2 57.6,84.3 59.8,82.4 62.0,80.6 64.2,78.7 66.4,76.9 68.6,75.1 70.8,73.4 73.0,71.6 75.2,69.9 77.4,68.3 79.6,66.7 81.8,65.1 84.0,63.6 86.2,62.2 88.4,60.7 90.6,59.4 92.8,58.1 95.0,56.8 97.2,55.6 99.4,54.5 101.6,53.4 103.8,52.4 106.0,51.4 108.2,50.5 110.4,49.7 112.6,48.9 114.8,48.2 117.0,47.6 119.2,47.0 121.4,46.5 123.6,46.1 125.8,45.7 128.0,45.4 130.2,45.2 132.4,45.1 134.6,45.0 136.8,45.0 139.0,45.1 141.2,45.2 143.4,45.4 145.6,45.7 147.8,46.1 150.0,46.5 152.2,47.0 154.4,47.6 156.6,48.2 158.8,48.9 161.0,49.7 163.2,50.5 165.4,51.4 167.6,52.4 169.8,53.4 172.0,54.5 174.2,55.7 176.4,56.9 178.6,58.1 180.8,59.4 183.0,60.8 185.2,62.2 187.4,63.7 189.6,65.2 191.8,66.8 194.0,68.4 196.2,70.0 198.4,71.7 200.6,73.4 202.8,75.2 205.0,77.0 207.2,78.8 209.4,80.6 211.6,82.5 213.8,84.4 216.0,86.3 218.2,88.3 220.4,90.2 222.6,92.2 224.8,94.1 227.0,96.1 229.2,98.1 231.4,100.1 233.6,102.1 235.8,104.1 238.0,106.0 240.2,108.0 242.4,110.0 244.6,111.9 246.8,113.8 249.0,115.8 251.2,117.7 253.4,119.5 255.6,121.4 257.8,123.2 260.0,125.0 262.2,126.7 264.4,128.4 266.6,130.1 268.8,131.8 271.0,133.4 273.2,134.9 275.4,136.4 277.6,137.9 279.8,139.3 282.0,140.7 284.2,142.0 286.4,143.2 288.6,144.4 290.8,145.6 293.0,146.7 295.2,147.7 297.4,148.6 299.6,149.5 301.8,150.4 304.0,151.1 306.2,151.8 308.4,152.5 310.6,153.0 312.8,153.5 315.0,153.9 317.2,154.3 319.4,154.6 321.6,154.8 323.8,154.9 326.0,155.0 328.2,155.0 330.4,154.9 332.6,154.8 334.8,154.5 337.0,154.3 339.2,153.9 341.4,153.5 343.6,153.0 345.8,152.4 348.0,151.7 350.2,151.0 352.4,150.3 354.6,149.4 356.8,148.5 359.0,147.6 361.2,146.5 363.4,145.4 365.6,144.3 367.8,143.1 370.0,141.8 372.2,140.5 374.4,139.1 376.6,137.7 378.8,136.2 381.0,134.7 383.2,133.2 385.4,131.6 387.6,129.9 389.8,128.2 392.0,126.5 394.2,124.7 396.4,122.9 398.6,121.1 400.8,119.3 403.0,117.4 405.2,115.5 407.4,113.6 409.6,111.7 411.8,109.7 414.0,107.7 416.2,105.8 418.4,103.8 420.6,101.8 422.8,99.8 425.0,97.8 427.2,95.9 429.4,93.9 431.6,91.9 433.8,89.9 436.0,88.0 438.2,86.1 440.4,84.2 442.6,82.3 444.8,80.4 447.0,78.6 449.2,76.7 451.4,75.0 453.6,73.2 455.8,71.5 458.0,69.8 460.2,68.2 462.4,66.6 464.6,65.0 466.8,63.5 469.0,62.0 471.2,60.6 473.4,59.3 475.6,58.0 477.8,56.7 480.0,55.5" fill="none" stroke="#9a9a9a" stroke-width="3" stroke-dasharray="8 6"/>
+            <polyline points="30.1,107.9 30.4,107.7 30.7,107.4 31.1,107.1 31.5,106.8 31.9,106.4 32.4,106.0 33.0,105.5 33.5,105.0 34.2,104.5 34.8,103.9 35.5,103.3 36.2,102.7 37.0,102.1 37.8,101.4 38.6,100.7 39.5,100.0 40.4,99.2 41.3,98.4 42.2,97.7 43.2,96.9 44.2,96.0 45.3,95.2 46.3,94.4 47.4,93.5 48.6,92.6 49.7,91.8 50.9,90.9 52.1,90.0 53.3,89.1 54.5,88.2 55.8,87.3 57.1,86.4 58.4,85.5 59.7,84.6 61.1,83.8 62.5,82.9 63.9,82.0 65.3,81.2 66.7,80.3 68.1,79.5 69.6,78.7 71.1,77.9 72.6,77.1 74.1,76.3 75.7,75.6 77.2,74.8 78.8,74.1 80.4,73.5 81.9,72.8 83.6,72.2 85.2,71.6 86.8,71.0 88.5,70.5 90.1,69.9 91.8,69.5 93.5,69.0 95.2,68.6 96.9,68.2 98.6,67.8 100.4,67.5 102.1,67.2 103.9,67.0 105.7,66.7 107.4,66.6 109.2,66.4 111.0,66.3 112.8,66.2 114.7,66.2 116.5,66.2 118.3,66.2 120.2,66.3 122.0,66.4 123.9,66.6 125.7,66.8 127.6,67.0 129.5,67.3 131.4,67.6 133.3,67.9 135.2,68.3 137.1,68.7 139.0,69.2 141.0,69.7 142.9,70.2 144.8,70.8 146.8,71.4 148.7,72.0 150.7,72.6 152.7,73.3 154.6,74.1 156.6,74.8 158.6,75.6 160.6,76.4 162.6,77.2 164.6,78.1 166.6,79.0 168.6,79.9 170.6,80.8 172.6,81.8 174.6,82.8 176.6,83.8 178.7,84.8 180.7,85.8 182.7,86.9 184.8,87.9 186.8,89.0 188.9,90.1 190.9,91.2 193.0,92.3 195.0,93.4 197.1,94.5 199.2,95.6 201.2,96.8 203.3,97.9 205.4,99.0 207.5,100.2 209.5,101.3 211.6,102.4 213.7,103.5 215.8,104.6 217.9,105.7 220.0,106.8 222.1,107.9 224.2,109.0 226.3,110.1 228.4,111.1 230.5,112.1 232.6,113.1 234.7,114.1 236.8,115.1 238.9,116.1 241.0,117.0 243.2,117.9 245.3,118.8 247.4,119.6 249.5,120.5 251.7,121.3 253.8,122.0 255.9,122.8 258.0,123.5 260.2,124.2 262.3,124.8 264.5,125.4 266.6,126.0 268.7,126.5 270.9,127.0 273.0,127.5 275.2,127.9 277.3,128.3 279.4,128.7 281.6,129.0 283.7,129.3 285.9,129.5 288.0,129.8 290.2,129.9 292.3,130.0 294.5,130.1 296.7,130.2 298.8,130.2 301.0,130.1 303.1,130.1 305.3,129.9 307.4,129.8 309.6,129.6 311.8,129.4 313.9,129.1 316.1,128.8 318.3,128.4 320.4,128.0 322.6,127.6 324.8,127.1 326.9,126.6 329.1,126.1 331.3,125.5 333.4,124.9 335.6,124.3 337.8,123.6 340.0,122.9 342.1,122.2 344.3,121.5 346.5,120.7 348.7,119.9 350.8,119.0 353.0,118.1 355.2,117.3 357.4,116.3 359.5,115.4 361.7,114.5 363.9,113.5 366.1,112.5 368.3,111.5 370.4,110.5 372.6,109.4 374.8,108.4 377.0,107.3 379.2,106.2 381.3,105.2 383.5,104.1 385.7,103.0 387.9,101.9 390.1,100.8" fill="none" stroke="var(--warn)" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+            <line x1="390.1" y1="100.8" x2="480.0" y2="55.5" stroke="var(--warn)" stroke-width="2" stroke-dasharray="3 5"/>
+            <text x="365" y="42" class="svg-label" fill="var(--warn)">gap grows</text>
+            <circle cx="480.0" cy="55.5" r="9" fill="var(--ink)"/>
+            <circle cx="390.1" cy="100.8" r="8" fill="var(--warn)" stroke="#fff" stroke-width="2"/>
+          </svg>
+          <figcaption><b>Too soft:</b> lags behind, never catches up</figcaption>
+        </figure>
+        <figure class="case">
+          <svg viewBox="0 0 520 180" role="img" aria-label="Too hard: the drone path swings around the target path with growing amplitude">
+            <polyline points="40.0,100.0 42.2,98.0 44.4,96.0 46.6,94.1 48.8,92.1 51.0,90.1 53.2,88.2 55.4,86.2 57.6,84.3 59.8,82.4 62.0,80.6 64.2,78.7 66.4,76.9 68.6,75.1 70.8,73.4 73.0,71.6 75.2,69.9 77.4,68.3 79.6,66.7 81.8,65.1 84.0,63.6 86.2,62.2 88.4,60.7 90.6,59.4 92.8,58.1 95.0,56.8 97.2,55.6 99.4,54.5 101.6,53.4 103.8,52.4 106.0,51.4 108.2,50.5 110.4,49.7 112.6,48.9 114.8,48.2 117.0,47.6 119.2,47.0 121.4,46.5 123.6,46.1 125.8,45.7 128.0,45.4 130.2,45.2 132.4,45.1 134.6,45.0 136.8,45.0 139.0,45.1 141.2,45.2 143.4,45.4 145.6,45.7 147.8,46.1 150.0,46.5 152.2,47.0 154.4,47.6 156.6,48.2 158.8,48.9 161.0,49.7 163.2,50.5 165.4,51.4 167.6,52.4 169.8,53.4 172.0,54.5 174.2,55.7 176.4,56.9 178.6,58.1 180.8,59.4 183.0,60.8 185.2,62.2 187.4,63.7 189.6,65.2 191.8,66.8 194.0,68.4 196.2,70.0 198.4,71.7 200.6,73.4 202.8,75.2 205.0,77.0 207.2,78.8 209.4,80.6 211.6,82.5 213.8,84.4 216.0,86.3 218.2,88.3 220.4,90.2 222.6,92.2 224.8,94.1 227.0,96.1 229.2,98.1 231.4,100.1 233.6,102.1 235.8,104.1 238.0,106.0 240.2,108.0 242.4,110.0 244.6,111.9 246.8,113.8 249.0,115.8 251.2,117.7 253.4,119.5 255.6,121.4 257.8,123.2 260.0,125.0 262.2,126.7 264.4,128.4 266.6,130.1 268.8,131.8 271.0,133.4 273.2,134.9 275.4,136.4 277.6,137.9 279.8,139.3 282.0,140.7 284.2,142.0 286.4,143.2 288.6,144.4 290.8,145.6 293.0,146.7 295.2,147.7 297.4,148.6 299.6,149.5 301.8,150.4 304.0,151.1 306.2,151.8 308.4,152.5 310.6,153.0 312.8,153.5 315.0,153.9 317.2,154.3 319.4,154.6 321.6,154.8 323.8,154.9 326.0,155.0 328.2,155.0 330.4,154.9 332.6,154.8 334.8,154.5 337.0,154.3 339.2,153.9 341.4,153.5 343.6,153.0 345.8,152.4 348.0,151.7 350.2,151.0 352.4,150.3 354.6,149.4 356.8,148.5 359.0,147.6 361.2,146.5 363.4,145.4 365.6,144.3 367.8,143.1 370.0,141.8 372.2,140.5 374.4,139.1 376.6,137.7 378.8,136.2 381.0,134.7 383.2,133.2 385.4,131.6 387.6,129.9 389.8,128.2 392.0,126.5 394.2,124.7 396.4,122.9 398.6,121.1 400.8,119.3 403.0,117.4 405.2,115.5 407.4,113.6 409.6,111.7 411.8,109.7 414.0,107.7 416.2,105.8 418.4,103.8 420.6,101.8 422.8,99.8 425.0,97.8 427.2,95.9 429.4,93.9 431.6,91.9 433.8,89.9 436.0,88.0 438.2,86.1 440.4,84.2 442.6,82.3 444.8,80.4 447.0,78.6 449.2,76.7 451.4,75.0 453.6,73.2 455.8,71.5 458.0,69.8 460.2,68.2 462.4,66.6 464.6,65.0 466.8,63.5 469.0,62.0 471.2,60.6 473.4,59.3 475.6,58.0 477.8,56.7 480.0,55.5" fill="none" stroke="#9a9a9a" stroke-width="3" stroke-dasharray="8 6"/>
+            <polyline points="41.6,99.5 44.7,98.5 47.7,97.5 50.7,96.4 53.5,95.1 56.1,93.7 58.5,92.0 60.8,90.2 62.7,88.1 64.5,85.7 66.1,83.2 67.5,80.5 68.8,77.6 70.0,74.6 71.2,71.6 72.4,68.6 73.7,65.7 75.1,62.9 76.8,60.4 78.6,58.2 80.7,56.3 83.0,54.8 85.5,53.7 88.2,53.0 91.2,52.7 94.2,52.8 97.3,53.1 100.4,53.8 103.5,54.5 106.5,55.4 109.3,56.2 111.9,56.9 114.4,57.4 116.6,57.5 118.7,57.3 120.6,56.7 122.4,55.6 124.1,54.1 125.8,52.2 127.5,49.9 129.3,47.4 131.3,44.8 133.4,42.2 135.7,39.8 138.1,37.6 140.6,35.8 143.3,34.6 145.9,34.0 148.5,34.0 151.1,34.8 153.4,36.2 155.6,38.3 157.5,40.9 159.1,44.0 160.5,47.4 161.8,51.0 162.8,54.7 163.8,58.2 164.8,61.5 165.8,64.3 167.1,66.8 168.6,68.6 170.4,69.9 172.7,70.6 175.3,70.8 178.4,70.4 181.9,69.6 185.7,68.6 189.8,67.3 194.0,66.0 198.3,64.9 202.6,63.9 206.7,63.4 210.4,63.3 213.8,63.8 216.7,65.0 219.0,66.9 220.8,69.4 222.0,72.7 222.6,76.5 222.8,80.8 222.6,85.5 222.2,90.4 221.7,95.4 221.1,100.4 220.8,105.2 220.8,109.6 221.3,113.5 222.3,116.8 224.0,119.4 226.3,121.3 229.3,122.4 232.9,122.8 237.2,122.6 241.9,121.7 246.9,120.4 252.1,118.8 257.4,117.0 262.5,115.3 267.3,113.8 271.6,112.7 275.4,112.2 278.6,112.3 281.0,113.3 282.7,115.1 283.8,117.8 284.2,121.3 284.2,125.7 283.8,130.7 283.3,136.2 282.7,142.1 282.2,148.0 282.0,153.8 282.3,159.1 283.1,163.9 284.4,167.7 286.4,170.5 288.9,172.2 292.0,172.6 295.5,171.6 299.3,169.5 303.2,166.2 307.1,162.0 310.8,157.0 314.3,151.6 317.5,146.1 320.2,140.8 322.4,136.0 324.3,132.0 325.9,129.1 327.3,127.4 328.6,127.1 329.9,128.2 331.5,130.7 333.4,134.4 335.8,139.1 338.6,144.5 341.9,150.4 345.6,156.4 349.7,162.1 354.1,167.2 358.4,171.4 362.7,174.5 366.7,176.1 370.1,176.3 373.0,175.0 375.1,172.1 376.4,167.9 376.9,162.4 376.6,156.0 375.6,148.8 374.2,141.2 372.4,133.6 370.5,126.2 368.8,119.3 367.5,113.3 366.8,108.3 366.9,104.5 368.0,102.0 370.2,100.8 373.5,101.0 377.9,102.4 383.4,104.9 389.7,108.2 396.6,112.1 404.0,116.4 411.5,120.6 418.9,124.5 425.9,127.8 432.1,130.3 437.4,131.7 441.6,131.8 444.5,130.5 446.1,127.9 446.4,123.8 445.6,118.4 443.6,111.9 440.8,104.4 437.4,96.2 433.8,87.7 430.2,79.1 426.9,70.9 424.3,63.2 422.5,56.5 421.9,51.0 422.6,46.9 424.6,44.4 428.0,43.5 432.7,44.3 438.4,46.6 445.1,50.4 452.5,55.3 460.1,61.1 467.9,67.4 475.3,73.8 482.2,80.0 488.3,85.5 493.3,89.9 497.2,92.9 499.9,94.3" fill="none" stroke="var(--warn)" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+            
+            <circle cx="480.0" cy="55.5" r="9" fill="var(--ink)"/>
+            <circle cx="500.8" cy="94.3" r="8" fill="var(--warn)" stroke="#fff" stroke-width="2"/>
+          </svg>
+          <figcaption><b>Too hard:</b> overshoots, swings wider and wider</figcaption>
+        </figure>
+        <div class="legend"><span class="lg-t"></span>target path <span class="lg-d"></span>our drone <span class="muted">· top view</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 · Two loops -->
+  <section class="slide">
+    <h2>The idea: two loops</h2>
+    <div class="figure"><img src="images/Agentic_AI_cycle_general.png" alt="Full cycle with real-time and offline loops"></div>
+    <div class="loops">
+      <div><b>Real-time update loop:</b> safe in flight</div>
+      <div><b>Post-experiment offline loop:</b> better next flight</div>
+    </div>
+  </section>
+
+  <!-- 4 · Agent -->
+  <section class="slide">
+    <h2>What the agent does</h2>
+    <div class="figure"><img src="images/Agentic_AI_cycle_feedback_loop.png" alt="Agent reads logs, uses tools, reasons, updates parameters"></div>
+    <p class="caption">Read the logs → analyze with tools → find the cause → <b>update the gains</b></p>
+  </section>
+
+  <!-- 5 · Demo -->
+  <section class="slide" id="demo">
+    <h2>Demo</h2>
+    <div class="video">
+      <video id="demoVideo" src="shared_runs/107/video_large.mp4" poster="images/demo_poster.jpg" controls preload="metadata"></video>
+      <img class="poster" id="demoPlaceholder" src="images/demo_poster.jpg" alt="A frame from run 107: the onboard camera keeps the target in view" hidden>
+    </div>
+  </section>
+
+  <!-- 6 · Result -->
+  <section class="slide">
+    <h2>Result: the system reaches a working region</h2>
+    <table class="cmp runs">
+      <thead><tr><th>Run</th><th>Mission</th><th>Laps intercepted</th><th>Mean error (hor / ver)</th><th>Duration</th></tr></thead>
+      <tbody>
+            <tr><td>104</td><td>3 laps, start Kp = 0.15</td><td><span class="pct">2 / 3</span><span class="meter"><i style="width:67%"></i></span><span class="pctn">67%</span></td><td>0.056 / 0.126</td><td>184 s</td></tr>
+            <tr><td>105</td><td>3 laps</td><td><span class="pct">3 / 3</span><span class="meter"><i style="width:100%"></i></span><span class="pctn">100%</span></td><td>0.038 / 0.136</td><td>194 s</td></tr>
+            <tr><td>106</td><td>3 laps</td><td><span class="pct">1 / 3</span><span class="meter"><i style="width:33%"></i></span><span class="pctn">33%</span></td><td>0.032 / 0.112</td><td>284 s</td></tr>
+            <tr class="long"><td>107</td><td>10 laps</td><td><span class="pct">8 / 10</span><span class="meter"><i style="width:80%"></i></span><span class="pctn">80%</span></td><td>0.045 / 0.139</td><td>713 s</td></tr>
+            <tr class="long"><td>108</td><td>10 laps</td><td><span class="pct">7 / 10</span><span class="meter"><i style="width:70%"></i></span><span class="pctn">70%</span></td><td>0.038 / 0.134</td><td>712 s</td></tr>
+      </tbody>
+    </table>
+    <p class="note">Runs 104–107: each starts from the gains left by the previous run · 108: a second long check · paper, Table I · logs in shared_runs/104–108</p>
+    <div class="takeaways">
+      <div><b>A few flights, not thousands</b><span>4 flights to reach 8 of 10 laps on a 10-lap mission; 7 of 10 on the next</span></div>
+      <div><b>Reasons beyond one metric</b><span>Run 106: lowest error, but 1 of 3 laps; the agent reads the whole flight, not one number</span></div>
+      <div><b>Every step is replayable</b><span>Gains, logs and plots of each run are kept</span></div>
+    </div>
+  </section>
+
+  <!-- 7 · Why it matters -->
+  <section class="slide">
+    <h2>Why it matters</h2>
+    <p class="statement">We do not replace the controller with a neural network.<br><b>We automate the engineer who tunes it.</b></p>
+    <div class="value">
+      <div><b>Safe by design</b><span>The LLM never flies. The fast loop keeps hard limits on every gain</span></div>
+      <div><b>No training</b><span>No reward design, no thousands of simulated runs; it learns from the flight logs</span></div>
+      <div><b>Explainable</b><span>Every change comes with a reason and can be checked and replayed</span></div>
+      <div><b>Fits what exists</b><span>Standard PID and PX4 stay as they are; only their gains are tuned</span></div>
+    </div>
+    <p class="next-line">Next: a controlled baseline comparison · real drones · faster targets</p>
+  </section>
+
+  <!-- 8 · Thank you -->
+  <section class="slide title center">
+    <div class="bar"></div>
+    <h1>Thank you</h1>
+    <p class="byline">D. Ryabokon · d.ryabokon@gmail.com<br>github.com/dryabokon/Agentic_AI_for_PID_Tuning</p>
+  </section>
+
+</div>
+
+<div id="progress"></div>
+<div id="hint">← → navigate · F fullscreen</div>
+
+<script>
+  const stage = document.getElementById('stage');
+  const slides = [...document.querySelectorAll('.slide')];
+  const video = document.getElementById('demoVideo');
+  let i = 0;
+
+  function fit() {
+    const s = Math.min(innerWidth / 1600, innerHeight / 900);
+    stage.style.transform = `translate(-50%, -50%) scale(${s})`;
+  }
+
+  function show(n) {
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((el, k) => el.classList.toggle('active', k === i));
+    stage.classList.toggle('on-title', slides[i].classList.contains('title'));
+    document.getElementById('pageno').textContent = i + 1;
+    document.getElementById('progress').style.width = `${(i + 1) / slides.length * 100}%`;
+    if (slides[i].id !== 'demo' && !video.paused) video.pause();
+    try { history.replaceState(null, '', '#' + (i + 1)); } catch (e) {}
+  }
+
+  // No recording yet: show the placeholder instead of an empty player
+  video.addEventListener('error', () => {
+    video.hidden = true;
+    document.getElementById('demoPlaceholder').hidden = false;
+  });
+
+  document.addEventListener('keydown', e => {
+    if (['ArrowRight', 'PageDown', ' ', 'Enter'].includes(e.key)) {
+      if (e.key === ' ' && slides[i].id === 'demo' && !video.hidden) return; // space plays the video
+      e.preventDefault(); show(i + 1);
+    }
+    else if (['ArrowLeft', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); show(i - 1); }
+    else if (e.key === 'Home') show(0);
+    else if (e.key === 'End') show(slides.length - 1);
+    else if (e.key === 'f' || e.key === 'F') {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+    }
+  });
+  document.addEventListener('fullscreenchange', () =>
+    document.body.classList.toggle('fs', !!document.fullscreenElement));
+
+  addEventListener('resize', fit);
+  fit();
+  show((parseInt(location.hash.slice(1)) || 1) - 1);
+</script>
+</body>
+</html>

@@ -101,15 +101,35 @@ class Experimentor():
         return
     # ----------------------------------------------------------------------------------------------------------------------
     def print_summary(self):
-        df_summary = pd.DataFrame({'ID': [self.folder_output_current_experiment.split('/')[-2]],
-                                   'Controller': [self.Controller.name]
-                                   }).T
+        drone_type = getattr(self.config, 'SITL_target_object_name', 'Quad').capitalize()
+        perception_type = 'GT' if not getattr(self.config, 'do_detection', False) else 'YOLO'
+        
+        # Determine pursuit algorithm (Visual PID Pursuit vs Proportional Navigation)
+        pid_name = getattr(self.config, 'PID_name', 'follow').lower()
+        if 'pn' in pid_name or 'prop' in pid_name or 'nav' in pid_name:
+            algorithm_type = 'Prop. Nav (PN)'
+        else:
+            algorithm_type = 'Visual PID'
+
+        df_summary = pd.DataFrame({
+            'ID': [self.folder_output_current_experiment.rstrip('/').split('/')[-1]],
+            'Controller': [self.Controller.name],
+            'Drone': [drone_type],
+            'Perception': [perception_type],
+            'Algorithm': [algorithm_type]
+        }).T
         print(tools_DF.prettify(df_summary, showheader=False))
         return
     # ----------------------------------------------------------------------------------------------------------------------
     def init_PID(self):
-        if   self.config.PID_name == 'interpolation':PID = utils_PID_01_interpolation.PID_Controller(self.config)
-        else:                                        PID = utils_PID_05_follow.PID_Follow(self.config,self.pid_params)
+        pid_name = getattr(self.config, 'PID_name', 'follow').lower()
+        if pid_name == 'interpolation':
+            PID = utils_PID_01_interpolation.PID_Controller(self.config)
+        elif 'pn' in pid_name or 'prop' in pid_name:
+            import utils_PID_PN
+            PID = utils_PID_PN.PN_Follow(self.config, self.pid_params)
+        else:
+            PID = utils_PID_05_follow.PID_Follow(self.config, self.pid_params)
         return PID
     # ----------------------------------------------------------------------------------------------------------------------
     def setup_grabber_SITL(self, do_rtsp=False):
@@ -127,10 +147,12 @@ class Experimentor():
             while not self.stop_event_SITL_grabber.is_set():
                 time.sleep(0.01)
                 self.position, self.orientation_q = self.Controller.get_position()
-                if self.Grabber_SITL is not None:
+                if self.Grabber_SITL is not None and self.position is not None:
                     self.Grabber_SITL.set_pose(self.position, self.orientation_q)
 
-                self.Grabber_SITL.set_pose_target(self.Controller_Target.get_position()[0])
+                target_pos = self.Controller_Target.get_position()[0]
+                if self.Grabber_SITL is not None and target_pos is not None:
+                    self.Grabber_SITL.set_pose_target(target_pos)
 
             self.Controller_Target.stop()
 

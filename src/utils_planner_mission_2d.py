@@ -15,7 +15,13 @@ class MissionPlanner:
 
         self.pid_params = pid_params
 
-        self.PID      = utils_PID_05_follow.PID_Follow(config, pid_params)
+        pid_name = getattr(config, 'PID_name', 'follow').lower()
+        if 'pn' in pid_name or 'prop' in pid_name:
+            import utils_PID_PN
+            self.PID = utils_PID_PN.PN_Follow(config, pid_params)
+        else:
+            self.PID = utils_PID_05_follow.PID_Follow(config, pid_params)
+
         self.Reporter = utils_PID_reporting.PID_Report(config, pid_params)
         self.Tuner = utils_PID_tuner_deterministic.PID_Tuner(pid_params)
 

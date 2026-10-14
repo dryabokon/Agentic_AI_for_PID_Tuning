@@ -1,0 +1,37 @@
+
+============================================================
+Experiment 104  (2452 frames, 183.8 s)
+  11:10:18.20 -> 11:13:57.90
+
+Config:  v_max=9.0 | v_max_target=3.0 | circuit=clover
+Diag:    nan -> 108.8 px
+Intercept: 2/3 laps captured  |  frames: 151 started / 2 complete
+
+Phases:  far=81.8%  approaching=74  close=None  intercept=None
+Rate:    mean=0.9 px/s  last50=nan px/s
+
+Errors:  hor=0.056  ver=0.126  fwd=0.961
+Edge:    ver=179 frames (7.3%)  hor=39 (1.6%)
+Veloc:   XY=0.485  Z=1.097  Z/XY=2.26  |Z|>2: 472 frames
+
+Tuner (24 firings):
+  kp_fwd: 0.15 -> 1.05  (21 steps)
+  kp_hor: 0.15 -> 1.2  (20 steps)
+  kp_ver: 0.15 -> 1.1  (17 steps)
+
+States:  fwd=need_gain  hor=need_damping  ver=need_damping  misaligned=False  CVE=0.008
+
+Laps (3 total):
+ lap_id  duration_sec party_YN  escape_rate  mean_error_hor  mean_error_ver  mean_error_fwd  lock_on_frames
+      1         125.3        Y        0.003           0.054           0.104           0.976            1528
+      2          52.1        Y        0.073           0.039           0.180           0.948             534
+      3           6.4        N        0.836           0.254           0.213           0.701             377
+
+Diagnosis:
+  [INFO] intercept success rate: 2/3 laps captured
+  [WARN] Z dominates XY: 1.10 vs 0.48 (ratio 2.3x) -- altitude correction outweighs forward pursuit
+  [INFO] kp_fwd=1.05 -- still below 2.50 ceiling, needs longer run to converge
+  [INFO] 81.8% frames in far zone (catch mode, target near-invisible)
+  [INFO] final states: hor=need_damping, ver=need_damping, fwd=need_gain
+  [INFO] escapes: 5 FAR (diag<10px, ev=-0.31) / 0 CLOSE (diag>=10px) -- FAR dominant -> raise kp_ver or slow kp_fwd
+

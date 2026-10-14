@@ -1,0 +1,17 @@
+# IDE and Python caches
+.idea/
+__pycache__/
+*.pyc
+
+# Raw flight recordings: too large for GitHub (100 MB limit); images/demo.mp4 is the compressed demo
+*.avi
+
+# Local credentials used by tools/LLM2
+secrets/
+.env
+
+# Separate repository: https://github.com/dryabokon/tools (clone it next to src/)
+tools/
+
+# Editor backups
+*.backup

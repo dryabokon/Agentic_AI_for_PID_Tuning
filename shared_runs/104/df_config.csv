@@ -1,0 +1,37 @@
++----+------------------------------+----------------------------------------+
+|    | param                        | value                                  |
+|----+------------------------------+----------------------------------------|
+|  0 | BEV_mode                     | dynamic                                |
+|  1 | PID_name                     | follow                                 |
+|  2 | SITL_H                       | 480                                    |
+|  3 | SITL_W                       | 640                                    |
+|  4 | SITL_home_X                  | -0.0                                   |
+|  5 | SITL_home_Y                  | 0.0                                    |
+|  6 | SITL_home_Z                  | 0.0                                    |
+|  7 | SITL_obj_filename            | ../scenes/s07_ground_leaflet/scene.obj |
+|  8 | SITL_target_X                | 100.0                                  |
+|  9 | SITL_target_Y                | 120.0                                  |
+| 10 | SITL_target_Z                | 12.0                                   |
+| 11 | SITL_target_object_name      | quad                                   |
+| 12 | UE                           | 4                                      |
+| 13 | cam_pitch_deg                | 0                                      |
+| 14 | circuit                      |                                        |
+| 15 | circuit_target               | clover                                 |
+| 16 | connection_flight_controller | http://127.0.0.1:5000                  |
+| 17 | distance_xy_target           | 50                                     |
+| 18 | do_detection                 | False                                  |
+| 19 | do_party                     | True                                   |
+| 20 | do_save_video                | True                                   |
+| 21 | elevation_above_target       | 6                                      |
+| 22 | folder_out                   | ../shared_runs/104/                    |
+| 23 | fov_deg                      | 50                                     |
+| 24 | height_abs_BEV               | 500                                    |
+| 25 | mission                      | follow_me                              |
+| 26 | mission_max_duration         | 180                                    |
+| 27 | n_frames_target_ready        | 6                                      |
+| 28 | tol_hit_dist_meters          | 3.0                                    |
+| 29 | tuner_period                 | 100                                    |
+| 30 | v_max                        | 9.0                                    |
+| 31 | v_max_target                 | 3.0                                    |
+| 32 | v_rpm_max                    | 6.0                                    |
++----+------------------------------+----------------------------------------+

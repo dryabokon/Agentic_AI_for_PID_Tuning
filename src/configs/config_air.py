@@ -27,7 +27,7 @@ class cnfg_experiment(config_base.cnfg_base):
     # ==================================================================================================================
     # PATH PLANNING
     PID_name = 'follow'
-    v_max = v_max_target*3.0
+    v_max = v_max_target * 2.5
     v_rpm_max = 6.0
     tol_hit_dist_meters = 3.0
     elevation_above_target = 6

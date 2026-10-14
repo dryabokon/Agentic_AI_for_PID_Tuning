@@ -1,0 +1,36 @@
+
+============================================================
+Experiment 111  (1161 frames, 11.1 s)
+  10:54:16.09 -> 10:55:49.88
+
+Config:  v_max=15.0 | v_max_target=6.0 | circuit=clover
+Diag:    nan -> 6.3 px
+Intercept: 0/3 laps captured  |  frames: 0 started / 0 complete
+
+Phases:  far=11.4%  approaching=0  close=None  intercept=None
+Rate:    mean=-0.0 px/s  last50=nan px/s
+
+Errors:  hor=0.243  ver=0.363  fwd=0.864
+Edge:    ver=79 frames (6.8%)  hor=52 (4.5%)
+Veloc:   XY=0.493  Z=0.386  Z/XY=0.78  |Z|>2: 126 frames
+
+Tuner (11 firings):
+  kp_fwd: 2.0 -> 2.0  (0 steps)
+  kp_hor: 1.2 -> 1.2  (0 steps)
+  kp_ver: 1.2 -> 1.2  (0 steps)
+
+States:  fwd=escape  hor=escape  ver=escape  misaligned=True  CVE=0.007
+
+Laps (3 total):
+ lap_id  duration_sec party_YN  escape_rate  mean_error_hor  mean_error_ver  mean_error_fwd  lock_on_frames
+      0           3.9        N        0.054           0.200           0.371           0.780            1035
+      1           3.3        N        0.226           0.431           0.382           0.905              62
+      2           3.9        N        0.219           0.106           0.336           0.908              64
+
+Diagnosis:
+  [INFO] intercept success rate: 0/3 laps captured
+  [WARN] error_ver mean=0.363 > 0.15 -- vertical misalignment throttling cmd_fwd (79/1161 frames = 6.8% in edge-suppress zone)
+  [INFO] final states: hor=escape, ver=escape, fwd=escape
+  [INFO] centering_misaligned=True -- forward pursuit was gated at end
+  [INFO] escapes: 4 FAR (diag<10px, ev=-0.29) / 0 CLOSE (diag>=10px) -- FAR dominant -> raise kp_ver or slow kp_fwd
+

@@ -301,6 +301,7 @@ class ExperimentAnalyzer:
 
     # ------------------------------------------------------------------------------------------------------------------
     def diagnose(self, folder: Optional[str] = None) -> list:
+        folder = self._resolve(folder)
         s = self.summarize(folder)
         if 'error' in s:
             return [f'ERROR: {s["error"]}']
@@ -522,12 +523,15 @@ class ExperimentAnalyzer:
                 rows.append({'experiment': os.path.basename(f), 'error': str(e)})
         return pd.DataFrame(rows)
 
-    def list_runs(self, n_last: Optional[int] = None) -> pd.DataFrame:
+    def list_runs(self, n_last: Optional[int] = None,
+                   exp_min: Optional[int] = None, exp_max: Optional[int] = None) -> pd.DataFrame:
         entries = sorted([
             os.path.join(self.folder_runs, d)
             for d in os.listdir(self.folder_runs)
             if os.path.isdir(os.path.join(self.folder_runs, d))
                and os.path.isfile(os.path.join(self.folder_runs, d, 'df_PID_ext.csv'))
+               and (exp_min is None or exp_max is None or
+                    (d.isdigit() and exp_min <= int(d) <= exp_max))
         ])
         if n_last is not None:
             entries = entries[-n_last:]
@@ -896,8 +900,8 @@ class ExperimentAnalyzer:
             print("Missing PID parameter data, skipping parameter evolution plot.")
 
     # ------------------------------------------------------------------------------------------------------------------
-    def plot_outer_loop_convergence(self):
-        df_runs = self.list_runs()
+    def plot_outer_loop_convergence(self, exp_min: Optional[int] = None, exp_max: Optional[int] = None):
+        df_runs = self.list_runs(exp_min=exp_min, exp_max=exp_max)
         if df_runs.empty:
             print("No valid runs found in shared_runs/ with df_PID_ext.csv.")
             return
@@ -995,6 +999,10 @@ def main():
                         help="Generate scientific plots (3D trajectory, tracking error, PID gain evolution).")
     parser.add_argument("--convergence", action="store_true",
                         help="Generate outer loop convergence plots across all runs.")
+    parser.add_argument("--exp-min", type=int, default=None,
+                        help="Restrict convergence plots to experiment IDs >= this value.")
+    parser.add_argument("--exp-max", type=int, default=None,
+                        help="Restrict convergence plots to experiment IDs <= this value.")
     parser.add_argument("--all", action="store_true",
                         help="Perform all actions: summary, oscillations, scientific, and convergence plots.")
     parser.add_argument("command", nargs="?", default=None,
@@ -1054,7 +1062,7 @@ def main():
 
     if run_convergence:
         try:
-            A.plot_outer_loop_convergence()
+            A.plot_outer_loop_convergence(exp_min=args.exp_min, exp_max=args.exp_max)
         except Exception as e:
             print(f"Error performing convergence plotting: {e}")
 

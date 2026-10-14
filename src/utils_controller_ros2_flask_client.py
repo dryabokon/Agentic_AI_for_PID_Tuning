@@ -36,8 +36,10 @@ class Controller_ROS2_Flask():
             sock.close()
 
             try:
-                requests.get(f'{flask_connection}/health_check')
-            except:
+                res = requests.get(f'{flask_connection}/health_check', timeout=2)
+                if res.status_code != 200:
+                    return False
+            except Exception:
                 return False
 
             return True
@@ -98,9 +100,15 @@ class Controller_ROS2_Flask():
     def set_orbit_8(self,velocity,period):return requests.post(f'{self.flask_connection}/set_orbit_8',json={"velocity": float(velocity),"period": float(period)})
     def set_config0(self,config):return requests.post(f'{self.flask_connection}/set_config',json={"v_max": float(config.v_max),"v_rpm_max": float(config.v_rpm_max)})
 
-    def land(self):return requests.post(f'{self.flask_connection}/land')
-    def arm(self):return requests.post(f'{self.flask_connection}/arm')
-    def takeoff(self):return requests.post(f'{self.flask_connection}/takeoff',json={"altitude": 2.5})
+    def land(self):
+        if not self.flask_connection: return None
+        return requests.post(f'{self.flask_connection}/land')
+    def arm(self):
+        if not self.flask_connection: return None
+        return requests.post(f'{self.flask_connection}/arm')
+    def takeoff(self):
+        if not self.flask_connection: return None
+        return requests.post(f'{self.flask_connection}/takeoff',json={"altitude": 2.5})
     def takeoff_complete(self):return
     def upload_landing_mission(self):
         max_retries = 5
@@ -154,6 +162,7 @@ class Controller_ROS2_Flask():
             pass
     # ---------------------------------------------------------------------------------------------------------------------
     def set_mode(self,mode):
+        if not self.flask_connection: return None
         return requests.post(f'{self.flask_connection}/set_mode', json={"mode": mode})
     # ---------------------------------------------------------------------------------------------------------------------
     def get_position0(self):
