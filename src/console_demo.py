@@ -1,6 +1,7 @@
 """The operator console's own server: the page, and a session started from it on a chosen engine.
 
     cd src && python console_demo.py            # then http://localhost:8509/console
+    cd src && python console_demo.py 8519 8520  # a second console beside it: its page's port, its sessions' port
 
     engine          what flies                                                  needs
     point masses    a point-mass drone and target (tests/fake_experiment.py)    nothing: it proves the rules and the
@@ -191,6 +192,8 @@ def tail(path, lines=4):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8509
+    if len(sys.argv) > 2:                     # a second console on this machine: its sessions on a port of their own
+        SESSION_PORT = int(sys.argv[2])
     sessions = Sessions()
     sessions.start("point masses")
     atexit.register(sessions.end)

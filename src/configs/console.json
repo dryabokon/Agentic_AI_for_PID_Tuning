@@ -1,9 +1,13 @@
 {
   "description": "The operator console (src/utils_console.py): one drone commanded live by the page's buttons, a typed or spoken line (an agent) or a terminal, all through the same commands. Positions are the experiment's own metres: x east, y north of the start point, height up. The places are the operator's: named, moved, renamed and removed on the page (or by the agent); a run keeps the changed list in configs/console_places.json, which then stands for the list here.",
-  "anchor": {"lat": 50.37875, "lon": 30.47854, "ground_hae": 212.0,
-             "note": "where the start point (0, 0) lies on the globe for the Cesium page: the central alley of VDNH (the Expocenter of Ukraine), Kyiv; the flight itself knows no globe. ground_hae is the ground's height there above the ellipsoid; the page samples it again from the 3D tiles"},
-  "map": "buildings",
-  "map_note": "what the Cesium page draws with a Cesium ion token. buildings: a satellite picture on the terrain with OpenStreetMap's buildings as plain volumes. photo: Google's photorealistic 3D tiles; in Ukraine they hold no volume (measured 2026-12: 3 to 13 m over buildings of 60 to 160 m), so there they are a flat picture",
+  "anchor": {
+    "lat": 47.50655,
+    "lon": 19.03995,
+    "ground_hae": 140.0,
+    "note": "where the start point (0, 0), home, lies on the globe for the Cesium page: a landing stage on the Buda bank of the Danube opposite the Parliament, Budapest (the river is the flat ground east of it; the Parliament's river front is some 370 m east); the flight itself knows no globe. ground_hae is the water's height there above the ellipsoid; the page samples it again from the 3D tiles. Before 2026-12-07: the central alley of VDNH, Kyiv (lat 50.37875, lon 30.47854, ground_hae 212.0, map buildings; its places are kept in console_places_kyiv.json)"
+  },
+  "map": "photo",
+  "map_note": "what the Cesium page draws with a Cesium ion token. buildings: a satellite picture on the terrain with OpenStreetMap's buildings as plain volumes. photo: Google's photorealistic 3D tiles: in Budapest they hold the buildings' volume (looked at 2026-12-07); in Ukraine they hold none (measured 2026-12: 3 to 13 m over buildings of 60 to 160 m), so there they are a flat picture",
   "limits": {
     "speed_min": 0.2,
     "speed_max": 20.0,
@@ -17,14 +21,44 @@
     "move_min_m": 1.0,
     "move_max_m": 400.0,
     "height_min_m": 5.0,
-    "height_max_m": 40.0,
-    "places_max": 12
+    "height_max_m": 120.0,
+    "places_max": 12,
+    "follow_distance_min_m": 20.0,
+    "follow_distance_max_m": 50.0,
+    "follow_hold_min_s": 5.0,
+    "follow_hold_max_s": 120.0,
+    "rules_max": 6,
+    "rule_fires_max": 10
   },
-  "defaults": {"circuit_radius_m": 50.0, "circuit_laps": 1, "takeoff_height_m": 10.0},
+  "defaults": {
+    "circuit_radius_m": 50.0,
+    "circuit_laps": 1,
+    "takeoff_height_m": 60.0,
+    "find_seconds": 40.0,
+    "target_height_m": 60.0,
+    "heights_note": "takeoff_height_m: how high a takeoff climbs; target_height_m: the height the target moves at (the experiment's SITL_target_Z for a console session). Both 60 m since 2026-12-07 (10 and 12 before): above the roofs round the anchor on the photorealistic map"
+  },
   "places": [
-    {"name": "A", "east": 60.0, "north": 0.0},
-    {"name": "B", "east": 60.0, "north": 60.0},
-    {"name": "C", "east": 0.0, "north": 60.0}
+    {
+      "name": "A",
+      "east": 60.0,
+      "north": 0.0
+    },
+    {
+      "name": "B",
+      "east": 60.0,
+      "north": 60.0
+    },
+    {
+      "name": "C",
+      "east": 0.0,
+      "north": 60.0
+    }
   ],
-  "agent": {"enabled": true, "model": "claude-opus-5-5", "effort": "low", "max_tokens": 8000}
+  "agent": {
+    "enabled": true,
+    "model": "claude-opus-5-5",
+    "effort": "low",
+    "max_tokens": 8000
+  }
 }

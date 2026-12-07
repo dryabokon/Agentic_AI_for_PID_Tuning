@@ -9,15 +9,17 @@ do is decided in code, not by the model:
                                     in the console's own words ("Sent: ...").
     stop / стоп / cancel            hold, by code, before any model call: a stop never waits for an answer
     STOP while the model answers    the commands of that answer are not sent
-    a read (read_state)             answered at once; every line also carries the same read, so a question needs no call
+    a read (read_state, read_laps)  answered at once; every line also carries read_state, so a question of the
+                                    state needs no call
     a refusal                       goes back to the model with the allowed alternative and is said in the chat
 
 A task of several steps is one command, create_plan: the model writes the steps, the console checks them whole and
-flies them; the model is not called while a plan is flown.
+flies them; the model is not called while a plan is flown. What must happen later by itself is one command too, when:
+the model writes the condition and the steps, the console watches and fires; the model is not called then either.
 
 The dialogue is written into the console's journal (kind "chat" / "plan"), so the page shows it and the run keeps it.
-Each line of the operator is also kept as a turn (the line, the model calls, the commands it became): the page's
-Mission panel is drawn of them (utils_console_mission.py).
+Each line of the operator is also kept as a turn (the line, the model calls, what the model said before its calls:
+how it read the line, the commands it became): the page's Mission panel is drawn of them (utils_console_mission.py).
 An agent is made of three things named where it is made, Agent(console, prompt_path=PROMPT, tools=TOOLS): the
 console it commands, its instructions (a text file, agents/agent_console.md) and the names of the catalog's commands it
 may call (all of them but the red player's, unless fewer are named). A tool's description, its parameters and their
@@ -40,8 +42,12 @@ KINDS = {"number": {"type": "number"}, "integer": {"type": "integer"}, "bool": {
          "circuit": {"type": "string", "enum": list(utils_console.CIRCUITS)},
          "target_circuit": {"type": "string", "enum": list(utils_console.TARGET_CIRCUITS)},
          "direction": {"type": "string", "enum": list(utils_console.DIRECTIONS)},
+         "condition": {"type": "string", "enum": list(utils_console.CONDITIONS)},
          "steps": {"type": "array", "items": {"type": "object", "properties": {
              "name": {"type": "string", "enum": list(utils_console.PLAN_STEPS) + ["repeat"]},
+             "params": {"type": "object"}}, "required": ["name"]}},
+         "rule_steps": {"type": "array", "items": {"type": "object", "properties": {
+             "name": {"type": "string", "enum": list(utils_console.PLAN_STEPS) + ["hold"]},
              "params": {"type": "object"}}, "required": ["name"]}}}
 
 PROMPT = Path(__file__).resolve().parent / "agents" / "agent_console.md"      # the agent's instructions
@@ -62,7 +68,7 @@ def tools(names=TOOLS, limits=None):
             properties[param["name"]] = dict(KINDS[param["kind"]], description=param["help"])
             if "min" in param:                    # what the rule allows: the model sees it before it asks
                 properties[param["name"]].update(minimum=param["min"], maximum=param["max"],
-                                                 description=f"{param['help']} ({param['min']:g} to {param['max']:g} {param['unit']})")
+                                                 description=f"{param['help']} ({param['min']:g} to {param['max']:g} {param['unit']})".replace(" )", ")"))
             if param["required"]:
                 required.append(param["name"])
         note = {"read": " (only reads: changes nothing)", "now": " (done at once)", "set": " (done at once)",
@@ -123,12 +129,13 @@ class Agent:
     def turns_all(self):
         """The turns as data, for the Mission panel."""
         with self.lock:
-            return [dict(turn, said=list(turn["said"]), calls=list(turn["calls"]), tools=[dict(t) for t in turn["tools"]])
+            return [dict(turn, said=list(turn["said"]), why=list(turn["why"]), calls=list(turn["calls"]),
+                         tools=[dict(t) for t in turn["tools"]])
                     for turn in self.turns]
 
     def _turn_new(self, text):
         turn = {"id": len(self.turns), "order": self.console.order(), "t": self.console.seconds(), "text": text,
-                "seconds": None, "said": [],
+                "seconds": None, "said": [], "why": [],      # why: what it said before it called its tools
                 "calls": [], "tools": []}
         self.turns.append(turn)
         return turn
@@ -240,6 +247,8 @@ class Agent:
                     said = " ".join(b.text.strip() for b in content if b.type == "text" and b.text.strip())
                     if said:
                         self._say(said)
+                        if any(b.name not in utils_console.READS for b in calls):      # said with its commands: how it read the line, why these
+                            self.turns[-1]["why"].append(said)
                     if not calls or response.stop_reason != "tool_use":
                         if response.stop_reason == "max_tokens":
                             self._say("(the answer was cut short)")
@@ -288,8 +297,8 @@ class Agent:
                 continue
             if name in utils_console.READS:
                 tool["read"] = True
-                results.append({"type": "tool_result", "tool_use_id": call.id,
-                                "content": json.dumps(self.console.read_state(), ensure_ascii=False)})
+                results.append({"type": "tool_result", "tool_use_id": call.id,       # read_state, read_laps
+                                "content": json.dumps(getattr(self.console, name)(), ensure_ascii=False)})
                 continue
             if self.stopped:                                   # STOP came first: nothing of this answer is sent
                 tool["blocked"] = f"{self.stopped} while the agent was answering: not sent"
@@ -311,5 +320,5 @@ class Agent:
             self.console.say("agent", "Refused: " + " · ".join(refused))
         if sent:
             self.console.say("agent", "Sent: " + " · ".join(sent), kind="plan")
-        only_reads = all(call.name in utils_console.READS for call in calls)      # the result is the state
+        only_reads = all(call.name == "read_state" for call in calls)             # the result is the state
         self._user(results if only_reads else results + [{"type": "text", "text": self._state()}])

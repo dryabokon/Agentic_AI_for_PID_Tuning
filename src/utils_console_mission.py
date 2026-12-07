@@ -1,6 +1,7 @@
 """The operator console's Mission: each line of the operator and what came of it, as one card.
 
-    the line  ->  what the agent answered and which commands it called  ->  the plan's steps  ->  how each was flown
+    the line  ->  how the agent read it (what it said with its calls)  ->  the tools it called  ->  the plan's steps
+              ->  how each was flown  ->  what the agent answered
 
 A card is built of what the console and the agent already keep (the command records and a plan's steps,
 utils_console.py; the agent's turns, utils_console_agent.py): nothing is decided here. It is for whoever wants to see
@@ -24,8 +25,9 @@ def took(item):
 def call(name, params, record, blocked=None):
     """One call of the catalog and what came of it: a plan's steps as rows, any other command as one row."""
     fn = utils_console.Console._words(name, params if isinstance(params, dict) else {})
+    kind = utils_console.COMMANDS[name][1] if name in utils_console.COMMANDS else None      # flight / now / set
     if record is None:                                   # STOP came while the agent was answering
-        return {"fn": fn, "state": "not sent", "why": blocked, "steps": [], "t_end": None}
+        return {"fn": fn, "tool": name, "kind": kind, "state": "not sent", "why": blocked, "steps": [], "t_end": None}
     state, steps = record["state"], []
     for step in record.get("plan", []):
         steps.append({"n": step["n"], "fn": utils_console.Console._words(step["name"], step["params"]),
@@ -45,7 +47,7 @@ def call(name, params, record, blocked=None):
             why = f"at step {cut['n']} of {len(steps)}"
     if state != "refused":                               # as the console read it (a refused record's text is its reason)
         fn = record["text"].replace(" after what is flown", "")
-    return {"fn": fn, "state": state,
+    return {"fn": fn, "tool": name, "kind": kind, "state": state,
             "why": why, "steps": steps, "t_end": record["t_end"]}
 
 
@@ -86,7 +88,11 @@ def cards(console, agent=None):
         for turn in turns:
             card = {"key": f"t{turn['id']}", "order": turn["order"], "t": turn["t"], "who": "agent", "said": turn["text"], "title": None,
                     "reads": sum(1 for tool in turn["tools"] if tool.get("read")), "calls": [],
-                    "answer": {"seconds": turn["seconds"], "words": list(turn["said"]), "model_calls": len(turn["calls"]),
+                    "read_tools": [tool["name"] for tool in turn["tools"] if tool.get("read")],
+                    # what the agent said with its calls (how it read the line, why these tools), and what it answered
+                    "reason": list(turn["why"]),
+                    "answer": {"seconds": turn["seconds"], "words": [w for w in turn["said"] if w not in turn["why"]],
+                               "model_calls": len(turn["calls"]),
                                "model_seconds": round(sum(c["seconds"] for c in turn["calls"]), 1)}}
             for tool in turn["tools"]:
                 if tool.get("read"):
@@ -99,9 +105,11 @@ def cards(console, agent=None):
             if record["id"] not in asked:
                 out.append({"key": f"c{record['id']}", "order": record["order"], "t": record["t"],
                             "who": record["author"], "said": None,
-                            "title": {"operator": "by the controls", "cli": "from a terminal",
+                            "title": record.get("by_rule") or      # what a rule fired: the rule is its line
+                                     {"operator": "by the controls", "cli": "from a terminal",
                                       "system": "the console itself"}.get(record["author"], record["author"]),
-                            "reads": 0, "answer": None, "calls": [call(record["name"], record["params"], record)]})
+                            "reads": 0, "read_tools": [], "reason": [], "answer": None,
+                            "calls": [call(record["name"], record["params"], record)]})
         out.sort(key=lambda card: card["order"])
         for card in out:
             card["state"], card["outcome"] = outcome(card)

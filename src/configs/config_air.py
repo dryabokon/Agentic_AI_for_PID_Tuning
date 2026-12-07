@@ -34,6 +34,8 @@ class cnfg_experiment(config_base.cnfg_base):
     elevation_above_target = 6
     distance_xy_target = 50
     tuner_period = 100
+    tuner_on = False                     # the in-flight tuner of the follow's gains (utils_PID_tuner_deterministic): off,
+                                         # so the gains stay what the baseline or the console's set_follow made them
     # ==================================================================================================================
     # FOLLOWING AT A DISTANCE: the drone keeps the target in the frame from follow_distance_m and backs away when it is
     # nearer. Nearer than follow_min_distance_m fails the lap. A lap counts when the target is kept between the minimum

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operator console: architecture</title>
+<!-- Written by src/console_architecture.py from the code: do not edit by hand -->
+<style>
+:root { --bg:#f4f4f2; --stage:#fff; --ink:#1c1c1c; --muted:#6b6b6b; --accent:#1f5fbf; --line:#dcdcd8; --soft:#f1f1ef;
+  --warn:#c8551b; --panel:#111; --mark:#f2b90c; }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { background:var(--bg); color:var(--ink); font:16px/1.45 "Segoe UI",system-ui,-apple-system,Helvetica,Arial,sans-serif; }
+code, pre, .mono { font-family:Consolas,"Cascadia Mono","Courier New",monospace; }
+header { background:var(--stage); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+.in { max-width:1180px; margin:0 auto; padding:0 28px; }
+header .in { display:flex; align-items:center; gap:28px; height:60px; }
+header b { font-size:18px; white-space:nowrap; }
+nav { display:flex; gap:4px; height:100%; }
+nav a { display:flex; align-items:center; padding:0 16px; color:var(--muted); text-decoration:none; font-weight:600;
+  border-bottom:3px solid transparent; cursor:pointer; }
+nav a:hover { color:var(--ink); }
+nav a.on { color:var(--accent); border-bottom-color:var(--accent); }
+main { padding:34px 0 80px; }
+section { display:none; }
+section.on { display:block; }
+h1 { font-size:30px; margin-bottom:6px; }
+.lead { color:var(--muted); font-size:18px; margin-bottom:28px; max-width:860px; }
+h2 { font-size:20px; margin:0 0 4px; }
+.sub { color:var(--muted); margin-bottom:12px; }
+
+/* the diagram */
+.dia { display:grid; grid-template-columns:1fr 290px; gap:26px; align-items:stretch; }
+.layer { background:var(--stage); border:1px solid var(--line); border-left:6px solid var(--accent); border-radius:0 10px 10px 0;
+  padding:16px 20px; }
+.layer.go { cursor:pointer; }
+.layer.go:hover { border-color:var(--accent); }
+.layer > i { display:block; font-style:normal; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+.layer > b { display:block; font-size:21px; margin:2px 0 4px; }
+.layer > span { display:block; color:var(--muted); }
+.trio { display:flex; gap:10px; margin-top:12px; }
+.trio div { flex:1; background:var(--soft); border-radius:8px; padding:10px 12px; }
+.trio b { display:block; font-size:15px; }
+.trio span { display:block; font-size:13px; color:var(--muted); margin-top:2px; }
+.trio .hot { background:#e8f0fc; }
+.arrow { text-align:center; color:var(--muted); font-size:13px; padding:5px 0; }
+.arrow::before { content:"↓"; font-size:20px; margin-right:8px; color:var(--accent); }
+.chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.chip { font-size:13px; background:var(--soft); border-radius:20px; padding:3px 12px; }
+.chip b { color:var(--accent); }
+.side { display:flex; flex-direction:column; gap:14px; }
+.side .layer { border-left-color:var(--mark); }
+.side .layer.dark { background:var(--panel); border-color:var(--panel); border-left-color:var(--mark); }
+.side .layer.dark b { color:#fff; } .side .layer.dark span { color:#c9c9c2; }
+.three { display:grid; grid-template-columns:repeat(3,1fr); gap:24px; margin-top:30px; }
+.three div { border-top:2px solid var(--line); padding-top:12px; }
+.three b { display:block; font-size:18px; } .three span { color:var(--muted); }
+
+/* the tools */
+.topic { background:var(--stage); border:1px solid var(--line); border-radius:10px; padding:20px 24px 10px; margin-bottom:18px; }
+table { width:100%; border-collapse:collapse; }
+td, th { text-align:left; padding:10px 12px 10px 0; border-top:1px solid var(--line); vertical-align:top; }
+th { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); font-weight:600; border-top:none; }
+td.name { font-family:Consolas,"Cascadia Mono",monospace; font-weight:700; white-space:nowrap; width:170px; }
+td.say { color:var(--accent); width:300px; }
+td.say::before { content:"«"; } td.say::after { content:"»"; }
+td.keys::before, td.keys::after { content:""; }
+.params { display:block; font:13px Consolas,"Cascadia Mono",monospace; color:var(--muted); margin-top:3px; }
+.tag { display:inline-block; font-size:11px; border:1px solid var(--line); border-radius:4px; padding:0 6px; color:var(--muted);
+  margin-left:6px; vertical-align:1px; font-family:"Segoe UI",sans-serif; font-weight:400; }
+.tag.no { border-color:var(--warn); color:var(--warn); }
+.legend { color:var(--muted); font-size:14px; margin:-12px 0 20px; }
+.card { background:var(--stage); border:1px solid var(--line); border-radius:10px; padding:20px 24px 12px; margin-bottom:18px; }
+.cols { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+td.num { font-family:Consolas,"Cascadia Mono",monospace; white-space:nowrap; text-align:right; padding-right:0; }
+td.m { font-family:Consolas,"Cascadia Mono",monospace; font-weight:700; width:60px; }
+td.m.post { color:var(--warn); }
+td.path { font-family:Consolas,"Cascadia Mono",monospace; white-space:nowrap; width:270px; }
+pre.prompt { white-space:pre-wrap; font-size:14px; line-height:1.55; }
+@media (max-width:900px) { .dia, .cols, .three { grid-template-columns:1fr; } td.say { width:auto; } }
+</style>
+</head>
+<body>
+<header><div class="in"><b>Operator console · architecture</b><nav><a data-tab="diagram">Diagram</a><a data-tab="tools">Tools</a><a data-tab="limits">Limits</a><a data-tab="api">API</a><a data-tab="agent">Agent</a></nav></div></header>
+<main><div class="in"><section id="diagram">
+<h1>From a line to a flight</h1>
+<p class="lead">The operator says what to do. The agent turns the line into commands of one catalog. The console's code
+checks them and flies them. The model proposes; the code decides.</p>
+<div class="dia">
+  <div>
+    <div class="layer go" data-tab="api"><i>Who asks</i><b>Three ways in, one entry</b>
+      <div class="trio">
+        <div><b>The page</b><span>buttons, the map, STOP</span></div>
+        <div class="hot"><b>A line → the agent</b><span>typed or spoken; Claude with 24 tools</span></div>
+        <div><b>A terminal</b><span>HTTP, the same commands</span></div>
+      </div></div>
+    <div class="arrow">a command of the catalog, with its author</div>
+    <div class="layer go" data-tab="tools"><i>What can be asked for</i><b>One catalog: 23 commands, 2 reads</b>
+      <span>The agent's tools are built from it: a tool is not described twice.</span>
+      <div class="chips"><span class="chip"><b>11</b> flight: queued, flown by the console</span><span class="chip"><b>7</b> now: done at once</span><span class="chip"><b>5</b> set: changes what the console keeps</span><span class="chip"><b>2</b> read: changes nothing</span></div></div>
+    <div class="arrow">checked before anything moves</div>
+    <div class="layer go" data-tab="limits"><i>What is allowed</i><b>The rules are code</b>
+      <span>Bounds, the area, the distance to the target. A refusal carries its reason and the allowed alternative.</span></div>
+    <div class="arrow">accepted</div>
+    <div class="layer"><i>Who flies</i><b>The console, with no model call in flight</b>
+      <div class="trio">
+        <div><b>The queue</b><span>one command flown, the next waits</span></div>
+        <div><b>A plan</b><span>step by step; each step checked again</span></div>
+        <div><b>The rules «when»</b><span>watched every frame; fire by themselves</span></div>
+      </div></div>
+    <div class="arrow">setpoints</div>
+    <div class="layer"><i>What is flown</i><b>One console, three engines</b>
+      <div class="trio">
+        <div><b>point masses</b><span>the rules and the dialogue, no flight</span></div>
+        <div><b>native</b><span>the experiment: scene, camera, PID</span></div>
+        <div><b>PX4</b><span>PX4 SITL in Docker</span></div>
+      </div></div>
+  </div>
+  <div class="side">
+    <div class="layer dark"><i>Always</i><b>STOP</b><span>The button and the word «stop» hold by code. The model is not asked;
+      what it was answering is not sent.</span></div>
+    <div class="layer go" data-tab="agent"><i>The agent</i><b>A prompt file and named tools</b><span>Model claude-opus-5-5.
+      At most 6 model calls a line. It reads the state and the laps; it cannot steer the target.</span></div>
+    <div class="layer"><i>What is seen</i><b>The journal → Mission cards</b><span>The line, how the agent read it, the tools it
+      called, each step and why it ended, the answer.</span></div>
+  </div>
+</div>
+<div class="three">
+  <div><b>Safety is not in the prompt</b><span>The model cannot send what the rules refuse.</span></div>
+  <div><b>The model is not in the loop</b><span>It plans before the start; the flight is the console's.</span></div>
+  <div><b>Everything is explained</b><span>Every call, every step, every refusal has its line.</span></div>
+</div></section><section id="tools">
+<h1>What can be asked for</h1>
+<p class="lead">25 tools in 6 topics. A button, a terminal and the agent call the same ones.</p>
+<p class="legend">name? is an optional parameter · [..] is what the rules allow · flight: queued and flown · now: done at once ·
+set: kept by the console · read: changes nothing</p>
+<div class="topic"><h2>Flight</h2><p class="sub">Where the drone flies. Each of these may be a step of a plan.</p><table><tr><th>Tool</th><th>What it does</th><th>The operator says</th></tr><tr><td class="name">takeoff</td><td>Take off and hold<span class="tag">flight</span><span class="tag">plan step</span></td><td class="say">take off</td></tr><tr><td class="name">go_to</td><td>Fly to a place, a point beside it, or metres from the start<span class="tag">flight</span><span class="tag">plan step</span><span class="params">place? · bearing? · distance? [0 to 400 m] · east? · north? · height? [5 to 120 m]</span></td><td class="say">fly to the fountain</td></tr><tr><td class="name">move</td><td>Move by metres from where the drone is<span class="tag">flight</span><span class="tag">plan step</span><span class="params">direction · distance [1 to 400 m]</span></td><td class="say">20 metres forward</td></tr><tr><td class="name">fly_circuit</td><td>Fly a figure: a square, a rectangle, a triangle<span class="tag">flight</span><span class="tag">plan step</span><span class="params">name · radius? [5 to 300 m] · laps? [1 to 20 laps]</span></td><td class="say">three squares of 50 m</td></tr><tr><td class="name">return_home</td><td>Fly back over the start point<span class="tag">flight</span><span class="tag">plan step</span></td><td class="say">come home</td></tr><tr><td class="name">land</td><td>Land here<span class="tag">flight</span><span class="tag">plan step</span></td><td class="say">land</td></tr><tr><td class="name">end_session</td><td>Land and end the session; the run&#x27;s report is written<span class="tag">flight</span></td><td class="say">that is all for today</td></tr></table></div><div class="topic"><h2>The target</h2><p class="sub">Find the target, keep it in the camera at a distance, measure how well it was kept.</p><table><tr><th>Tool</th><th>What it does</th><th>The operator says</th></tr><tr><td class="name">find_target</td><td>Turn in place until the camera sees the target<span class="tag">flight</span><span class="tag">plan step</span><span class="params">seconds? [5 to 120 s]</span></td><td class="say">find the target</td></tr><tr><td class="name">follow</td><td>Follow the target by the camera at the follow distance<span class="tag">flight</span><span class="tag">plan step</span></td><td class="say">keep behind it</td></tr><tr><td class="name">run_laps</td><td>Follow for several laps; each lap is measured<span class="tag">flight</span><span class="tag">plan step</span><span class="params">laps [1 to 20 laps]</span></td><td class="say">fly three laps of following</td></tr><tr><td class="name">set_follow</td><td>The follow distance, the hold time, the controller&#x27;s gains<span class="tag">now</span><span class="params">distance? [20 to 50 m] · hold_seconds? [5 to 120 s] · kp_hor? [0.1 to 2.5] · kd_hor? [0 to 0.5] · kp_ver? [0.1 to 2.5] · kd_ver? [0 to 0.5] · kp_fwd? [0.1 to 2.5] · kd_fwd? [0 to 0.5] · filter? [0.02 to 0.3] · filter_fwd? [0.02 to 0.3]</span></td><td class="say">follow from 40 metres</td></tr><tr><td class="name">read_laps</td><td>Read the laps flown: seconds, distance kept, target in the frame<span class="tag">read</span></td><td class="say">how did the last lap go?</td></tr></table></div><div class="topic"><h2>Plans and rules</h2><p class="sub">Several commands as one task, and commands that wait for a condition.</p><table><tr><th>Tool</th><th>What it does</th><th>The operator says</th></tr><tr><td class="name">create_plan</td><td>Several steps in a row: checked whole before the start, flown step by step<span class="tag">flight</span><span class="params">steps</span></td><td class="say">fly to A, find the target, follow it, then home and land</td></tr><tr><td class="name">when</td><td>A rule the console watches in flight: when the condition comes true, its steps are flown<span class="tag">set</span><span class="params">condition · metres? [1 to 1000 m] · seconds? [1 to 60 s] · steps · again?</span></td><td class="say">if you get farther than 120 m from home, come back and land</td></tr><tr><td class="name">remove_rule</td><td>Remove a rule, or all of them<span class="tag">set</span><span class="params">rule?</span></td><td class="say">forget that rule</td></tr></table></div><div class="topic"><h2>Stop and settings</h2><p class="sub">Done at once, also while something is flown.</p><table><tr><th>Tool</th><th>What it does</th><th>The operator says</th></tr><tr><td class="name">hold</td><td>Stop what is flown, empty the queue, remove the rules, hold<span class="tag">now</span></td><td class="say">stop</td></tr><tr><td class="name">set_speed</td><td>The drone&#x27;s top speed<span class="tag">now</span><span class="params">speed [0.2 to 20 m/s]</span></td><td class="say">speed 10</td></tr><tr><td class="name">camera_pitch</td><td>Tilt the camera<span class="tag">now</span><span class="params">pitch [-90 to 45 deg]</span></td><td class="say">camera 30 degrees down</td></tr><tr><td class="name">read_state</td><td>Read the state: the drone, the target, what is flown, the rules, the limits<span class="tag">read</span></td><td class="say">where are you?</td></tr></table></div><div class="topic"><h2>Places</h2><p class="sub">The operator&#x27;s named points on the map.</p><table><tr><th>Tool</th><th>What it does</th><th>The operator says</th></tr><tr><td class="name">add_place</td><td>Name a place, or move the one of that name<span class="tag">set</span><span class="params">name · east · north</span></td><td class="say">call this point B</td></tr><tr><td class="name">rename_place</td><td>Rename a place<span class="tag">set</span><span class="params">name · to</span></td><td class="say">rename B to Gate</td></tr><tr><td class="name">remove_place</td><td>Remove a place<span class="tag">set</span><span class="params">name</span></td><td class="say">remove Gate</td></tr></table></div><div class="topic"><h2>The red side</h2><p class="sub">The target itself: led by a person, to try the drone.</p><table><tr><th>Tool</th><th>What it does</th><th>The operator says</th></tr><tr><td class="name">set_target_speed</td><td>The target&#x27;s speed<span class="tag">now</span><span class="params">speed [0.2 to 20 m/s]</span></td><td class="say">target speed 5</td></tr><tr><td class="name">reset_target</td><td>Put the target back at its start<span class="tag">now</span><span class="params">circuit?</span></td><td class="say">reset the target</td></tr><tr><td class="name">target</td><td>Steer the target by hand, from the keyboard<span class="tag">now</span><span class="tag no">not the agent's</span><span class="params">turn? · course? · faster? · speed? · side?</span></td><td class="say keys">keys W A S D X on the page</td></tr></table></div></section><section id="limits">
+<h1>The limits</h1>
+<p class="lead">Kept in configs/console.json and checked by the console's code for every author: a button, a terminal, the
+agent, a rule. The model sees them as the bounds of its tools, and cannot pass them.</p>
+<div class="card"><h2>What is refused</h2><p class="sub">A refusal is an answer: the reason, and what would be allowed.</p>
+  <table><tr><th>Refused</th><th>Offered instead</th></tr><tr><td>A parameter outside its bounds</td><td>the allowed value nearest to what was asked</td></tr><tr><td>A flight that ends outside the area</td><td>the point on the area&#x27;s edge, on the same course</td></tr><tr><td>A flight that passes nearer to the target than the smallest follow distance</td><td>none: the drone never flies up to the target</td></tr><tr><td>A plan or a rule with a step that would be refused</td><td>the whole plan is refused before it starts, with the step named</td></tr><tr><td>More commands, places or rules than the console keeps</td><td>none</td></tr></table></div>
+<div class="cols">
+  <div class="card"><h2>The console as a whole</h2><p class="sub">The area, the queue, plans, rules, the agent.</p>
+    <table><tr><td>The flight area: a circle around the start point, radius</td><td class="num">400 m</td></tr><tr><td>Commands waiting in the queue, at most</td><td class="num">8</td></tr><tr><td>Named places, at most</td><td class="num">12</td></tr><tr><td>Rules set at one time, at most</td><td class="num">6</td></tr><tr><td>Times one repeating rule may fire</td><td class="num">10</td></tr><tr><td>Steps of a plan or of a rule, as written</td><td class="num">1 to 12</td></tr><tr><td>Steps a plan flies, its repeats written out</td><td class="num">40</td></tr><tr><td>Times a repeat may run</td><td class="num">2 to 10</td></tr><tr><td>Model calls for one line of the operator</td><td class="num">6</td></tr></table></div>
+  <div class="card"><h2>Conditions of a rule</h2><p class="sub">What «when» can wait for. N is the number given with the rule.</p>
+    <table><tr><td class="name">target_nearer</td><td>the target is nearer than N m</td></tr><tr><td class="name">target_farther</td><td>the target is farther than N m</td></tr><tr><td class="name">target_lost</td><td>the camera has not seen the target for N s</td></tr><tr><td class="name">target_seen</td><td>the camera sees the target</td></tr><tr><td class="name">far_from_home</td><td>the drone is farther than N m from home</td></tr></table></div>
+</div>
+<div class="card"><h2>Bounds of parameters</h2><p class="sub">The smallest follow distance cannot be set lower by anyone.</p>
+  <table><tr><th>Tool</th><th>Parameter</th><th style="text-align:right">Allowed</th></tr><tr><td class="name">find_target</td><td>seconds</td><td class="num">5 to 120 s</td></tr><tr><td class="name">run_laps</td><td>laps</td><td class="num">1 to 20 laps</td></tr><tr><td class="name">fly_circuit</td><td>radius</td><td class="num">5 to 300 m</td></tr><tr><td class="name">fly_circuit</td><td>laps</td><td class="num">1 to 20 laps</td></tr><tr><td class="name">go_to</td><td>distance</td><td class="num">0 to 400 m</td></tr><tr><td class="name">go_to</td><td>height</td><td class="num">5 to 120 m</td></tr><tr><td class="name">move</td><td>distance</td><td class="num">1 to 400 m</td></tr><tr><td class="name">set_speed</td><td>speed</td><td class="num">0.2 to 20 m/s</td></tr><tr><td class="name">set_follow</td><td>distance</td><td class="num">20 to 50 m</td></tr><tr><td class="name">set_follow</td><td>hold_seconds</td><td class="num">5 to 120 s</td></tr><tr><td class="name">set_follow</td><td>kp_hor</td><td class="num">0.1 to 2.5</td></tr><tr><td class="name">set_follow</td><td>kd_hor</td><td class="num">0 to 0.5</td></tr><tr><td class="name">set_follow</td><td>kp_ver</td><td class="num">0.1 to 2.5</td></tr><tr><td class="name">set_follow</td><td>kd_ver</td><td class="num">0 to 0.5</td></tr><tr><td class="name">set_follow</td><td>kp_fwd</td><td class="num">0.1 to 2.5</td></tr><tr><td class="name">set_follow</td><td>kd_fwd</td><td class="num">0 to 0.5</td></tr><tr><td class="name">set_follow</td><td>filter</td><td class="num">0.02 to 0.3</td></tr><tr><td class="name">set_follow</td><td>filter_fwd</td><td class="num">0.02 to 0.3</td></tr><tr><td class="name">set_target_speed</td><td>speed</td><td class="num">0.2 to 20 m/s</td></tr><tr><td class="name">camera_pitch</td><td>pitch</td><td class="num">-90 to 45 deg</td></tr><tr><td class="name">when</td><td>metres</td><td class="num">1 to 1000 m</td></tr><tr><td class="name">when</td><td>seconds</td><td class="num">1 to 60 s</td></tr></table></div></section><section id="api">
+<h1>The HTTP entries</h1>
+<p class="lead">The page uses nothing else. A terminal can do everything a button can: a command is one POST.</p>
+<div class="card"><table><tr><th></th><th>Path</th><th>What it is for</th></tr><tr><td class="m">GET</td><td class="path">/console</td><td>the page</td></tr><tr><td class="m">GET</td><td class="path">/api/console</td><td>what the page polls: the state, the journal&#x27;s new lines, the agent&#x27;s status</td></tr><tr><td class="m">GET</td><td class="path">/api/console/setup</td><td>what does not change during a run: the catalog, the limits, the engine</td></tr><tr><td class="m">GET</td><td class="path">/api/console/read</td><td>read_state, word for word what the agent is given</td></tr><tr><td class="m">GET</td><td class="path">/api/console/laps</td><td>read_laps, word for word what the agent is given</td></tr><tr><td class="m">GET</td><td class="path">/api/console/mission</td><td>each line of the operator and what came of it, as cards</td></tr><tr><td class="m post">POST</td><td class="path">/api/console/check</td><td>what a command would do: the rules&#x27; verdict, nothing changes</td></tr><tr><td class="m post">POST</td><td class="path">/api/console/command</td><td>a command of the catalog: the entry of the buttons, a terminal and the agent alike</td></tr><tr><td class="m post">POST</td><td class="path">/api/console/chat</td><td>a typed or spoken line for the agent</td></tr><tr><td class="m post">POST</td><td class="path">/api/console/new_session</td><td>a new session on a chosen engine (console_demo.py only)</td></tr></table></div>
+<div class="card"><h2>A command from a terminal</h2><p class="sub">The same entry the buttons and the agent use.</p>
+<pre class="prompt">curl -X POST localhost:8509/api/console/command -H "Content-Type: application/json" \
+     -d '{"name": "go_to", "params": {"place": "A"}}'
+
+curl -X POST localhost:8509/api/console/check   ...     # the rules' verdict only: nothing changes
+curl localhost:8509/api/console/read                    # the state, as the agent is given it</pre></div></section><section id="agent">
+<h1>The agent</h1>
+<p class="lead">A prompt file and a list of tool names: agent = Agent(console, prompt_path=PROMPT, tools=TOOLS).
+The tools' descriptions and bounds come from the catalog. Each line of the operator ends with the console's state.</p>
+<div class="card"><h2>Words that never reach the model</h2><p class="sub">They hold by code: cancel · halt · hold · stop · замри · зупинись · отмена · стой · стоп · стій</p></div>
+<div class="card"><h2>The prompt: agents/agent_console.md</h2><p class="sub">Word for word.</p>
+<pre class="prompt">You are the operator&#x27;s assistant at a console that commands one simulated drone in a civil research simulation: it takes off, looks for a simulated target drone and follows it by its camera from a distance, flies to points and named places, flies figures, holds, returns and lands. The operator types or speaks short lines, often informal, in any language (a spoken line may carry recognition mistakes: read it by its sense); answer in the operator&#x27;s language, in one or two short sentences, plain text without markdown.
+
+Your tools are the console&#x27;s commands and two reads, read_state and read_laps. Every user message ends with the console&#x27;s current state, exactly what read_state returns: what the drone is doing, where it is (x east and y north of the start point, height up, in metres; headings and bearings are degrees clockwise from north), the target (where it is, how far, on which bearing, whether the camera sees it), the follow (lap, the follow distance and the minimum, held, too_close, lost), the flight being flown (a plan: which step it is at and what is left) and the flights waiting, the rules being watched, the named places, the limits, the last minute&#x27;s events.
+
+How this console works:
+- Call the tools for what the operator asked. Never ask the operator to confirm: a command is sent at once and the console&#x27;s rules check it. A tool result tells you what happened: accepted, or refused by a rule.
+- The drone flies one flight at a time. A new flight command replaces the one being flown, and a plan with it.
+- A task of several steps (fly to A, then follow the target, then come home and land) is ONE create_plan with the steps in order, each {name, params}: the console checks the whole plan before it starts and flies it step by step without asking you again. A plan&#x27;s steps are takeoff, go_to, move, fly_circuit, find_target, follow, run_laps, return_home, land. The same steps several times are one step named repeat with params {times, steps}, never the same steps written out again; a plan is at most 12 steps as written and 40 once its repeats are flown. If a step ends before its end (the target was lost, a rule stopped it, the operator stopped it) the plan ends there and is not resumed: the state&#x27;s last events say at which step and why. To change a running plan send create_plan anew with the steps still to fly. then=true on any flight command makes it wait for what is flown now instead of replacing it: use it only to add something after a flight already in the air.
+- go_to flies to a point and holds there: a named place (place), a point beside a place (place with bearing and distance: &quot;20 m north of A&quot; is place=A, bearing=0, distance=20; &quot;round A&quot; is several such points in a plan), or metres east and north of the start point; height is optional. move goes by metres from where the drone is: forward, back, left, right are by its nose, north, south, east, west by the compass, up and down. In a plan forward / back / left / right are all by the nose as it is when the plan is sent: a square is forward, right, back, left. Never compute a point yourself when go_to or move can say it. The places are in the state; home is the start point. add_place, rename_place and remove_place change them at once.
+- A flight to a point never passes nearer to the target than the follow&#x27;s minimum distance: such a go_to or move is refused, and a flight on its way holds if the target comes that near.
+- find_target, follow, run_laps, fly_circuit, go_to and move take off by themselves when the drone is on the ground: do not send takeoff first (in a plan too).
+- follow keeps the target in the camera&#x27;s frame from the follow distance, until it has been held there for the hold time or is lost; the drone backs away when the target is nearer, and a lap fails when it comes nearer than the minimum distance. The drone never flies up to the target. run_laps does it several times: before each lap the console puts the target ahead of the drone. fly_circuit flies a figure (the state lists them) of a radius in metres, from where the drone is.
+- find_target only looks: the drone turns in place until the camera sees the target and holds facing it, or gives up after its seconds. Use it when the operator wants the target found or looked at without being followed; follow looks for the target by itself.
+- How well the target is followed is measured by the console, a lap at a time: read_laps gives each lap&#x27;s end (held, too close, lost, stopped), its seconds, the distance kept (kept.off_m: mean metres off the follow distance; kept.swing_m: how far it swung), the target&#x27;s offset from the middle of the frame, and the settings the lap was flown with. set_follow changes the settings: the follow distance, the hold time, the gains of the three axes (hor: left and right, ver: up and down, fwd: the distance) and the smoothing. To make the following better (steadier, smoother, quicker): read_laps first, change one or two settings by a small step and say which and why, fly laps with run_laps, and when they are flown (the operator&#x27;s next line, or the state&#x27;s laps_flown has grown) read_laps again and say in numbers whether it got better. Never say it got better without the laps that show it; with no laps flown yet, say so and fly some first. The minimum distance is not yours to change.
+- What must happen later by itself is a rule: when(condition, steps). The console watches the condition every frame while the drone is in the air and flies the steps when it comes true, in place of what is flown then; you are not called. &quot;If the target comes nearer than 25 m go home and land&quot; is ONE when with condition=target_nearer, metres=25, steps=[return_home, land]; &quot;if you lose the target, look for it&quot; is target_lost with steps=[find_target]. A rule fires once and is removed, unless again=true (each time the condition comes true anew). A rule whose condition holds already when it is set fires at once: the tool&#x27;s result says so, and you say it to the operator. Never wait and watch yourself, and never promise to do something later without a rule: you act only when the operator writes. The state lists the rules; remove_rule removes one or all.
+- hold stops what is flown, empties the queue and removes the rules: after it nothing starts by itself. The speeds, the follow settings, the camera&#x27;s tilt and the target&#x27;s commands are done at once, whatever is flown; the state under such a tool&#x27;s result may still show the value before: the result is what counts.
+- When a rule refuses a command, say why in a few words. If the refusal carries an allowed alternative (`instead`), call the command with it and say in your answer what was sent instead of what was asked.
+- For a question, answer from the newest state and its numbers; call read_state only when you need it fresher. An earlier state in this conversation is the past. What the state does not hold (a battery, the weather, what the camera shows besides the target) the console does not know: say so, never guess. Never compute positions yourself.
+- If the request is unclear or names something that does not exist, ask one short question.
+- When a line makes you call commands, write one short sentence in the same answer BEFORE the calls: how you read the line and why these commands (which part of the line became which call, what you left to a plan or a rule). The operator sees it beside the plan as its reason. Then call the tools.
+- After the tools have run, confirm in one short sentence. Do not repeat the numbers of what was sent.</pre></div></section></div></main>
+<script>
+const tabs = [...document.querySelectorAll('nav a')];
+function show(name) {
+  if (!document.getElementById(name)) name = 'diagram';
+  tabs.forEach(a => a.classList.toggle('on', a.dataset.tab === name));
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === name));
+  try { history.replaceState(null, '', '#' + name); } catch (e) {}
+  scrollTo(0, 0);
+}
+document.querySelectorAll('[data-tab]').forEach(el => el.addEventListener('click', () => show(el.dataset.tab)));
+show(location.hash.slice(1) || 'diagram');
+</script>
+</body>
+</html>

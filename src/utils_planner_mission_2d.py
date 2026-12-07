@@ -143,7 +143,7 @@ class MissionPlanner:
                 self.yaw_at_escape = yaw
             self.PID.log_escape_frame()
             self.Tuner.req_id += 1
-            if self.Tuner.req_id % self.config.tuner_period == 0:
+            if getattr(self.config, 'tuner_on', False) and self.Tuner.req_id % self.config.tuner_period == 0:
                 df_log = pd.DataFrame(self.PID._log_buffer) if self.PID._log_buffer else pd.DataFrame([])
                 self.df_log_reach = self.Reporter.enrich_logs(df_log)
                 changes, _ = self.Tuner.do_tune(self.df_log_reach)
@@ -175,7 +175,7 @@ class MissionPlanner:
 
         df_log = pd.DataFrame(self.PID._log_buffer) if self.PID._log_buffer else pd.DataFrame([])
         self.df_log_reach = self.Reporter.enrich_logs(df_log)
-        if self.Tuner.req_id % self.config.tuner_period == 0:
+        if getattr(self.config, 'tuner_on', False) and self.Tuner.req_id % self.config.tuner_period == 0:
 
             res_changes = []
             changes, states = self.Tuner.do_tune(self.df_log_reach)

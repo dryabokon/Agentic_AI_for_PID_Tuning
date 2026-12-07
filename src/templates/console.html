@@ -54,10 +54,17 @@
   #talk .operator { font-weight: 600; }
   #talk .agent { color: var(--agent); }
   #talk .plan, #talk .command, #talk .flight, #talk .result, #talk .session { color: var(--muted); }
+  #talk .rule { color: var(--agent); }
+  #status button { padding: 0 6px; font-size: 11px; margin-left: 6px; }
   #talk .refused, #talk .failed { color: var(--no); }
   #sayRow { display: flex; gap: 6px; padding: 9px 14px; border-top: 1px solid var(--line); align-items: flex-end; flex: none; }
   #say { flex: 1; resize: none; height: 32px; }
-  #sayRow.hearing #say { font-size: 20px; min-height: 64px; border-color: var(--no); }
+  /* while the microphone listens: the line above, wide and large; under it the microphone, the cross that drops the phrase, what is heard */
+  #sayRow.hearing { flex-wrap: wrap; row-gap: 7px; align-items: center; }
+  #sayRow.hearing #say { order: -1; flex: none; width: 100%; font-size: 20px; min-height: 64px; border-color: var(--no); border-left-width: 3px; }
+  #micNote { flex: 1; min-width: 0; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sayRow:not(.hearing) #micNote, #sayRow:not(.hearing) #micDrop { display: none; }
+  #micDrop { padding: 6px 9px; font-size: 12px; line-height: 1; }
   #mic[data-state=on] { border-color: var(--no); color: var(--no); }
   #mic[data-state=heard] { background: var(--no); color: #fff; border-color: var(--no); }
   #agentNote { color: var(--muted); font-size: 11.5px; padding: 0 14px 6px; flex: none; }
@@ -102,7 +109,10 @@
   .step .note { grid-column: 2 / 4; color: var(--odd); font-size: 11.5px; overflow-wrap: anywhere; }
   .chip { font-size: 11px; padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); white-space: nowrap; }
   .chip.running { color: var(--agent); border-color: var(--agent); }
-  .chip.stopped, .chip.refused, .chip.replaced, .chip.partly, .chip.ended, .chip.failed, .chip.not-sent { color: var(--odd); border-color: var(--odd); }
+  .chip.kind { font-family: ui-monospace, Consolas, monospace; font-size: 10px; }
+  .card .reason { margin: 1px 0 6px; padding: 4px 8px; border-left: 2px solid var(--agent); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .card .tag { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+  .card .call .n { color: var(--muted); font-variant-numeric: tabular-nums; }
 </style></head>
 <body>
 <div id="top">
@@ -143,7 +153,7 @@
     <section><div id="status"></div></section>
     <section id="controls">
       <div class="row"><label>flight</label>
-        <button data-cmd="takeoff">Take off</button><button data-cmd="follow">Follow</button>
+        <button data-cmd="takeoff">Take off</button><button data-cmd="find_target" title="turn in place until the camera sees the target, then hold facing it">Find</button><button data-cmd="follow">Follow</button>
         <button data-cmd="return_home">Home</button><button data-cmd="land">Land</button></div>
       <div class="row"><label>laps</label><input id="laps" type="number" min="1" value="3"><button id="lapsGo">Follow by laps</button></div>
       <div class="row"><label>figure</label><select id="circuit"></select>
@@ -168,7 +178,9 @@
     <div id="agentNote"></div>
     <div id="sayRow">
       <button id="mic" data-state="off" title="voice"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:block"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button id="micDrop" title="drop the phrase: nothing is sent, the microphone goes off (Esc, or Shift + click on the microphone)">✕</button>
       <button id="micLang" title="the language of the voice and of the page: a click takes the other"></button>
+      <span id="micNote"></span>
       <textarea id="say" maxlength="1000" placeholder="a line for the agent: typed, or spoken (hold the space key)"></textarea>
       <button id="sayGo" class="on">Send</button>
     </div>
@@ -209,11 +221,15 @@ const UK = {
   "Plain: OpenStreetMap, flat": "Проста: OpenStreetMap, пласка",
   "drag: this panel's width · double click: the width it had": "тягніть: ширина панелі · подвійний клік: початкова ширина",
   "This map needs a Cesium ion token: the map is OpenStreetMap": "Для цієї карти потрібен токен Cesium ion: карта — OpenStreetMap",
+  "how the agent read the line": "як агент прочитав фразу", "read": "прочитав", "now": "одразу", "set": "дані консолі",
   "Mission": "Місія", "each line of yours and what came of it: what the agent answered, the commands it became, the plan's steps and how each was flown": "кожна ваша фраза і що з неї вийшло: що відповів агент, якими командами вона стала, кроки плану і як пройшов кожен",
   "light / dark": "світла / темна", "STOP": "СТОП", "hold: stops what is flown and empties the queue; no model, no question": "зависнути: зупиняє політ і очищає чергу; без моделі, без запитань",
   "Cesium ion token": "Токен Cesium ion", "token": "токен", "Use it": "Використати", "Without tiles": "Без тайлів",
   "The 3D tiles (Google Photorealistic) need one. It stays in this browser. Without it the map is OpenStreetMap on a flat globe.": "Він потрібен для 3D-тайлів (Google Photorealistic). Зберігається в цьому браузері. Без нього карта — OpenStreetMap на пласкому глобусі.",
   "flight": "політ", "Take off": "Зліт", "Follow": "Слідувати", "Home": "Додому", "Land": "Посадка",
+  "Find": "Знайти", "turn in place until the camera sees the target, then hold facing it": "обертатися на місці, доки камера не побачить ціль, потім зависнути носом до неї",
+  "looking for the target": "пошук цілі", "rules": "правила", "remove": "прибрати",
+  "remove the rules: nothing starts by itself any more": "прибрати правила: більше нічого не почнеться само",
   "laps": "кола", "Follow by laps": "Слідувати колами", "figure": "фігура", "radius, m": "радіус, м", "m ×": "м ×", "Fly": "Летіти",
   "go to": "куди", "a named place": "іменоване місце", "or Ctrl + click the map": "або Ctrl + клік по карті",
   "fly to the place and hold there; Ctrl + click on the map flies to that point": "летіти до місця і зависнути там; Ctrl + клік по карті — політ у цю точку",
@@ -228,6 +244,8 @@ const UK = {
   "forward": "вперед", "back": "назад", "left": "ліворуч", "right": "праворуч", "north": "північ", "south": "південь", "east": "схід", "west": "захід", "up": "вгору", "down": "вниз",
   "Refused: ": "Відмова: ", "Type the place's name first": "Спочатку введіть назву місця", "Click the map: the point is named ": "Клікніть по карті: точка отримає назву ",
   "voice: hold the space key and speak, let go: the phrase is sent; or click, speak, click again; Esc drops it · ": "голос: утримуйте пробіл і говоріть, відпустіть — фразу надіслано; або клік, фраза, ще клік; Esc скасовує · ",
+  "the microphone is open, say something": "мікрофон відкрито, говоріть", "sound is heard": "чути звук",
+  "drop the phrase: nothing is sent, the microphone goes off (Esc, or Shift + click on the microphone)": "скасувати фразу: нічого не надсилається, мікрофон вимикається (Esc або Shift + клік на мікрофоні)",
   "off": "вимкнено", "speech is heard": "чути мову", "waiting for sound": "очікування звуку", "The phrase is dropped: nothing was sent": "Фразу скасовано: нічого не надіслано",
   "this browser has no speech recognition (Chrome and Edge have)": "у цьому браузері немає розпізнавання мови (є в Chrome та Edge)",
   "a microphone needs http://localhost or https, not this address": "мікрофону потрібен http://localhost або https, а не ця адреса",
@@ -256,7 +274,7 @@ let lang = langs.includes(store.get("console-lang")) ? store.get("console-lang")
 const uk = () => lang === "uk-UA", tr = s => uk() && UK[s] || s;
 function pageWords() {            // the page's fixed words (texts, hints, placeholders) in the language chosen
   document.querySelectorAll("#top *, #controls *, #sayRow *, #ask *, #placeEdit *, #mission > h2, .grip").forEach(el => {
-    if (el.id === "clock" || el.closest("#langSel") && el.tagName === "OPTION" || el.id === "mic") return;
+    if (el.id === "clock" || el.closest("#langSel") && el.tagName === "OPTION" || el.id === "mic" || el.id === "micNote") return;
     if (!el.children.length && el.textContent.trim() && el.tagName !== "TEXTAREA") { el.dataset.en ??= el.textContent; el.textContent = tr(el.dataset.en); }
     if (el.title) { el.dataset.enTitle ??= el.title; el.title = tr(el.dataset.enTitle); }
     if (el.placeholder) { el.dataset.enHolder ??= el.placeholder; el.placeholder = tr(el.dataset.enHolder); }
@@ -407,7 +425,10 @@ function sayFit() {
   box.style.height = "";
   if (hearing) box.style.height = Math.min(box.scrollHeight + 2, 220) + "px";
 }
-function micSays(stateName, text) { $("mic").dataset.state = stateName; $("mic").title = tr("voice: hold the space key and speak, let go: the phrase is sent; or click, speak, click again; Esc drops it · ") + tr(text); }
+function micSays(stateName, text) {      // the button's state, and beside it where the listening stands: a silent microphone says where it stops
+  $("mic").dataset.state = stateName; $("mic").title = tr("voice: hold the space key and speak, let go: the phrase is sent; or click, speak, click again; Esc drops it · ") + tr(text);
+  $("micNote").textContent = stateName === "off" ? "" : tr(text);
+}
 function micClose() {            // the last words are waited for (the browser gives them when it stops), then the line goes
   hearing = false;
   const done = () => { if (!closing) return; clearTimeout(closing); closing = null; if ($("say").value.trim()) say(); else sayFit(); listen(); };
@@ -436,6 +457,9 @@ function listen() {
     $("say").value = (heard + " " + live).trim(); sayFit(); micSays("heard", "speech is heard");
   };
   ear.onstart = () => micSays("on", "waiting for sound");
+  ear.onaudiostart = () => micSays("on", "the microphone is open, say something");
+  ear.onsoundstart = () => micSays("on", "sound is heard");
+  ear.onspeechstart = () => micSays("heard", "speech is heard");
   ear.onerror = e => {
     if (e.error === "no-speech" || e.error === "aborted") return;
     micFault = {"not-allowed": "the browser does not let this page use the microphone (the lock icon in the address bar)",
@@ -449,6 +473,7 @@ function listen() {
 }
 function micOn() { hearing = true; heard = $("say").value.trim(); listen(); }
 $("mic").onclick = e => { $("mic").blur(); if (closing) return; if (hearing && e.shiftKey) return micDrop(); if (hearing) return micClose(); micOn(); };
+$("micDrop").onclick = () => { $("micDrop").blur(); micDrop(); };      // the cross beside the microphone: the phrase is not wanted
 $("say").oninput = () => { if (hearing) { heard = $("say").value.trim(); sayFit(); } };
 let spaceAt = 0;
 const typing = e => (e.target.tagName === "TEXTAREA" && e.target.value.trim() && !hearing) || e.target.tagName === "INPUT" || e.target.tagName === "SELECT";
@@ -483,7 +508,9 @@ function panel() {
   $("redSays").textContent = t && t.by_hand ? `${t.course}° · ${t.speed} ${tr("m/s")}` : "";
   if (p && (p.mode || p.held || p.too_close || p.lost)) html += row("follow", [p.mode, p.lap ? (uk() ? "коло " : "lap ") + p.lap : "",
     p.distance_m ? (uk() ? `на ${p.distance_m} м` : `at ${p.distance_m} m`) : "", p.held ? tr("held") : "", p.too_close ? tr("too close") : "", p.lost ? tr("lost") : ""].filter(Boolean).map(esc).join(" · "));
-  $("status").innerHTML = html;
+  if (s.rules && s.rules.length) html += row("rules", s.rules.map(r => `${r.rule}) ${esc(r.text)}`).join("<br>") +
+    `<button id="rulesDel" title="${tr("remove the rules: nothing starts by itself any more")}">${tr("remove")}</button>`);
+  if (html !== panel.html) { panel.html = html; $("status").innerHTML = html; }      // drawn anew only when it changed: a button in it stays under the pointer
   const live = s.run === "console";
   const names = s.places.map(p => p.name).join("\n");
   if (names !== panel.places) {                         // the places changed: the list and the map's markers
@@ -499,6 +526,7 @@ function panel() {
   for (const [id, value] of [["speed", d && d.speed_max], ["targetSpeed", t && t.speed]])
     if (document.activeElement !== $(id) && value != null && !$(id).dataset.touched) $(id).value = value;
 }
+$("status").onclick = e => { if (e.target.id === "rulesDel") send("remove_rule"); };
 ["speed", "targetSpeed"].forEach(id => { $(id).oninput = () => { $(id).dataset.touched = "1"; }; $(id).onblur = () => setTimeout(() => { delete $(id).dataset.touched; }, 3000); });
 function talk(lines) {
   const box = $("talk"), stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
@@ -525,6 +553,8 @@ const missionOpen = {};           // what the reader opened or closed by hand, b
 function missionShow() { $("mission").classList.toggle("closed", !missionOn); $("missionBtn").classList.toggle("on", missionOn); if (viewer) viewer.resize(); }
 $("missionBtn").onclick = () => { $("missionBtn").blur(); missionOn = !missionOn; store.set("console-mission", missionOn ? "on" : "off"); missionShow(); missionPoll(); };
 const cls = state => String(state).replace(/ /g, "-");
+const KIND_SAYS = {flight: "one at a time: a new one replaces the one being flown, unless then=true", now: "done at the next frame, whatever is flown",
+                   set: "the console's own data (the places, the rules): done at once"};
 function missionPoll() { if (missionOn) return missionDraw().catch(() => {}); }
 async function missionDraw() {
   const r = await api("/api/console/mission"), key = lang + JSON.stringify(r.cards);
@@ -539,13 +569,12 @@ async function missionDraw() {
     d.className = "card " + cls(c.state);
     d.open = c.key in missionOpen ? missionOpen[c.key] : n >= r.cards.length - 2 || !["done", "answered"].includes(c.state);
     let body = "";
-    if (c.answer) {
-      if (c.answer.words.length) body += `<div class="words">${esc(c.answer.words.join("\n"))}</div>`;
-      if (c.answer.model_calls) body += `<div class="model">` + (uk() ? `агент: викликів моделі — ${c.answer.model_calls}, ${secs(c.answer.model_seconds)}` + (c.reads ? ` · читав стан ${c.reads}×` : "")
-        : `the agent: ${c.answer.model_calls} model call${c.answer.model_calls > 1 ? "s" : ""}, ${secs(c.answer.model_seconds)}` + (c.reads ? ` · read the state ${c.reads}×` : "")) + `</div>`;
-    }
+    // the line -> how the agent read it -> the tools it called (a row a call, a plan's steps under it) -> its answer
+    if (c.reason.length) body += `<div class="reason"><span class="tag">${tr("how the agent read the line")}</span>${esc(c.reason.join("\n"))}</div>`;
+    if (c.read_tools.length) body += `<div class="model">${tr("read")}: ${c.read_tools.map(n => `<code>${esc(n)}()</code>`).join(" ")}</div>`;
+    let nth = 0;
     for (const k of c.calls) {
-      body += `<div class="call"><code>${esc(k.fn)}</code><span class="chip ${cls(k.state)}" style="margin-left:auto">${esc(tr(k.state))}</span></div>`;
+      body += `<div class="call">${c.calls.length > 1 ? `<span class="n">${++nth}</span>` : ""}<code>${esc(k.fn)}</code>${k.kind ? `<span class="chip kind" title="${esc(tr(KIND_SAYS[k.kind]))}">${esc(k.kind)}</span>` : ""}<span class="chip ${cls(k.state)}" style="margin-left:auto">${esc(tr(k.state))}</span></div>`;
       if (k.why) body += `<div class="why">${esc(k.why)}</div>`;
       let lap = null;
       for (const q of k.steps) {
@@ -553,6 +582,11 @@ async function missionDraw() {
         if (!q.lap) lap = null;
         if (q.n || q.text || q.note) body += stepRow(q);      // a command of one flight: only what the rules computed or what went wrong
       }
+    }
+    if (c.answer) {
+      if (c.answer.words.length) body += `<div class="words"${c.calls.length ? ` style="margin-top:7px"` : ""}>${esc(c.answer.words.join("\n"))}</div>`;
+      if (c.answer.model_calls) body += `<div class="model">` + (uk() ? `агент: викликів моделі — ${c.answer.model_calls}, ${secs(c.answer.model_seconds)}`
+        : `the agent: ${c.answer.model_calls} model call${c.answer.model_calls > 1 ? "s" : ""}, ${secs(c.answer.model_seconds)}`) + `</div>`;
     }
     d.innerHTML = `<summary><span class="t">${c.t.toFixed(0)} s</span><span class="said${c.said ? "" : " hand"}">${esc(c.said || tr(c.title))}</span>` +
       `<span class="chip ${cls(c.state)}">${esc(tr(c.state))}</span><span class="outcome">${esc(c.outcome)}</span></summary><div class="body">${body}</div>`;
@@ -667,6 +701,12 @@ function pick(e) {
 // A marker is dragged to move its place and clicked to open its name and Remove: catalog commands all three (add_place
 // with its name moves it, rename_place, remove_place), so the rules and the journal are the same as for the agent.
 const placeMarks = [], placeAt = {}; let placesKey = "", grab = null, editing = null;      // placeAt: where each is drawn (a dragged one: under the pointer)
+// home, the point every east and north is counted from: a flag standing on it, the same size at any distance (a pole
+// with a gold knob, a plain red cloth: no country's colours)
+const HOME_FLAG = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="60" viewBox="0 0 40 60">'
+  + '<rect x="3" y="4" width="3" height="56" fill="#f2f2f2" stroke="#1f2933" stroke-width="1"/>'
+  + '<circle cx="4.5" cy="4" r="3.2" fill="#e0b000" stroke="#1f2933" stroke-width="1"/>'
+  + '<path d="M6 7 C16 3 24 11 38 7 L38 27 C24 31 16 23 6 27 Z" fill="#d62828" stroke="#1f2933" stroke-width="1.2"/></svg>');
 function places(list) {
   const key = JSON.stringify(list) + ground;
   if (!viewer || !places.ready || grab || key === placesKey) return;
@@ -676,11 +716,13 @@ function places(list) {
   for (const p of list) {
     const n = p.name, live = f => new G.CallbackProperty(f, false);
     placeAt[n] = [p.east, p.north];
-    const mark = viewer.entities.add({position: live(() => E([placeAt[n][0], placeAt[n][1], 0])),
-      point: {pixelSize: live(() => grab && grab.name === n || editing === n ? 14 : 10), color: n === "home" ? G.Color.WHITE : G.Color.fromCssColorString("#f5b301"),
-              outlineColor: G.Color.BLACK, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY},
+    const sign = n === "home" ? {billboard: {image: HOME_FLAG, width: 40, height: 60, verticalOrigin: G.VerticalOrigin.BOTTOM,
+        horizontalOrigin: G.HorizontalOrigin.LEFT, pixelOffset: new G.Cartesian2(-4, 0), disableDepthTestDistance: Number.POSITIVE_INFINITY}}
+      : {point: {pixelSize: live(() => grab && grab.name === n || editing === n ? 14 : 10), color: G.Color.fromCssColorString("#f5b301"),
+                 outlineColor: G.Color.BLACK, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY}};
+    const mark = viewer.entities.add(Object.assign({position: live(() => E([placeAt[n][0], placeAt[n][1], 0])),
       label: {text: n, font: "13px sans-serif", fillColor: G.Color.WHITE, outlineColor: G.Color.BLACK, outlineWidth: 3, style: G.LabelStyle.FILL_AND_OUTLINE,
-              pixelOffset: new G.Cartesian2(0, -18), disableDepthTestDistance: Number.POSITIVE_INFINITY}});
+              pixelOffset: new G.Cartesian2(n === "home" ? 16 : 0, n === "home" ? -70 : -18), disableDepthTestDistance: Number.POSITIVE_INFINITY}}, sign));
     if (n !== "home") mark.place = n;                 // home is the start point: not moved, not named anew
     placeMarks.push(mark);
   }

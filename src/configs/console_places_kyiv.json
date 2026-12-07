@@ -1,0 +1,17 @@
+[
+ {
+  "name": "Parking Area",
+  "east": -96.3,
+  "north": 201.7
+ },
+ {
+  "name": "Фонтан",
+  "east": 21.0,
+  "north": -30.8
+ },
+ {
+  "name": "Food Court",
+  "east": 5.0,
+  "north": -164.4
+ }
+]

@@ -52,7 +52,7 @@ class PointTests(Base):
         self.assertEqual((record["state"], record["says"]), ("waiting", "flies to B"))
         self.run_all()
         self.assertEqual(self.console.records[0]["state"], "done")
-        self.assertEqual(self.at(), [60, 60, 10])
+        self.assertEqual(self.at(), [60, 60, 60])
         self.assertEqual(self.experiment.calls[0], "takeoff")
         self.assertEqual(self.console.read_state()["doing"], "holding")
 
@@ -74,11 +74,11 @@ class PointTests(Base):
         self.assertEqual(self.console.command("move", {"direction": "forward", "distance": 30})["says"],
                          "moves 30 m forward, course 90 deg")
         self.run_all()
-        self.assertEqual(self.at(), [30, 0, 10])
+        self.assertEqual(self.at(), [30, 0, 60])
         self.console.command("move", {"direction": "north", "distance": 20})
         self.console.command("move", {"direction": "up", "distance": 5, "then": True})
         self.run_all()
-        self.assertEqual(self.at(), [30, 20, 15])
+        self.assertEqual(self.at(), [30, 20, 65])
 
     def test_what_a_point_cannot_be(self):
         text = lambda name, **params: self.console.command(name, params)["text"]
@@ -88,7 +88,7 @@ class PointTests(Base):
         self.assertIn("a place alone", text("go_to", place="A", east=1, north=1))
         self.assertIn("is one of", text("move", direction="sideways", distance=5))
         self.assertIn("outside 1 to 400 m", text("move", direction="north", distance=0.2))
-        self.assertIn("outside 5 to 40 m", text("go_to", place="A", height=80))
+        self.assertIn("outside 5 to 120 m", text("go_to", place="A", height=200))
         far = self.console.command("go_to", {"east": 600, "north": 0})
         self.assertIn("the area ends at 400 m", far["text"])
         self.assertEqual(far["instead"], {"east": 400.0, "north": 0.0})
@@ -136,7 +136,7 @@ class PlaceTests(Base):
         self.assertEqual(names(), ["home", "A", "B", "Mast"])
         self.console.command("go_to", {"place": "Mast"})             # named a moment ago, flown to now
         self.run_all()
-        self.assertEqual(self.at(), [100, -50, 10])
+        self.assertEqual(self.at(), [100, -50, 60])
 
     def test_what_a_place_cannot_be(self):
         text = lambda command, **params: self.console.command(command, params)["text"]
@@ -177,7 +177,7 @@ class PlanTests(Base):
         self.assertEqual((record["state"], record["result"]), ("done", "4 steps flown"))
         self.assertEqual([s["state"] for s in record["plan"]], ["done"] * 4)
         self.assertEqual([c for c in self.experiment.calls if c.startswith(("takeoff", "fly"))],
-                         ["takeoff", "fly_to_point(60, 0, 10)", "fly_to_point(60, 40, 10)", "fly_home", "fly_land"])
+                         ["takeoff", "fly_to_point(60, 0, 60)", "fly_to_point(60, 40, 60)", "fly_home", "fly_land"])
         self.assertFalse(self.console.airborne)
         self.assertEqual(len(self.console.records), 1)               # the steps are the plan's, not commands of their own
 
@@ -189,8 +189,8 @@ class PlanTests(Base):
         self.console.command("create_plan", {"steps": square})
         self.run_all()
         self.assertEqual([c for c in self.experiment.calls if c.startswith("fly_to")],
-                         ["fly_to_point(20, 0, 10)", "fly_to_point(20, -20, 10)", "fly_to_point(0, -20, 10)",
-                          "fly_to_point(0, 0, 10)"])                 # a square: it ends where it began
+                         ["fly_to_point(20, 0, 60)", "fly_to_point(20, -20, 60)", "fly_to_point(0, -20, 60)",
+                          "fly_to_point(0, 0, 60)"])                 # a square: it ends where it began
 
     def test_a_repeat_is_written_out_and_each_step_knows_its_lap(self):
         there_and_back = [{"name": "repeat", "params": {"times": 3, "steps": [

@@ -404,9 +404,30 @@ class MissionManager():
                 self._popup('Final lap')
 
             self.cycle_fly_follow()
+            self.parent.Console.lap_end()         # the operator console measures each lap (read_laps)
             n-=1
 
         return
+    # ----------------------------------------------------------------------------------------------------------------------
+    def fly_find(self, max_duration=40.0):
+        # the search of a lap without the following after it (the operator console's find_target): the drone turns in
+        # place, climbing to the search height, until the target has been in the frame for the last frames; then it
+        # stops, facing it. True: the target is in the frame.
+        planner = self.parent.MissionPlanner2D
+        self.stop_all()
+        self.parent.ROIs = []
+        planner.activate(planner.mode_rotate_at_position, mission_max_duration=max_duration)
+        found = False
+        while (not found) and (not planner.is_complete()) and (not self.parent.should_be_closed) and (not self.parent.interrupt):
+            time.sleep(0.01)
+            self.parent.HB.do_heartbeat()
+            self.grab_and_process()
+            self.parent.process_key(self.parent.UI.get_key())
+            found = self.parent.ROI is not None and self.target_steady()
+            if not found:
+                planner.callback_mission(self.parent.ROI, self.parent.target_current)
+        self.parent.Controller.set_velocity((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+        return found
     # ----------------------------------------------------------------------------------------------------------------------
     def run_mission_console(self):
         # no fixed mission: the drone waits for the operator console's commands (buttons, a typed or spoken line)

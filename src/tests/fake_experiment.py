@@ -13,7 +13,9 @@ class FakeExperiment:
     def __init__(self, realtime=False):
         self.realtime = realtime              # True: a frame takes DT of the wall clock (the demo)
         self.config = SimpleNamespace(v_max=7.5, cam_pitch_deg=0, fov_deg=50, circuit_target="clover",
-                                      follow_distance_m=30.0, follow_min_distance_m=15.0, tol_reach_dist_meters=3.0)
+                                      follow_distance_m=30.0, follow_min_distance_m=15.0, follow_max_distance_m=60.0,
+                                      follow_hold_s=1.0, tol_reach_dist_meters=3.0)
+        self.pid_params = None                # point masses: no follow controller, so no gains to tune
         self.position, self.yaws = [0.0, 0.0, 0.0], [0.0]
         self.target_current, self.target_angle = [100.0, 120.0, 12.0], 0.0
         self.ROI, self.ROIs = None, []
@@ -32,7 +34,8 @@ class FakeExperiment:
                                                  update_config=lambda config: self.calls.append("target.update_config"))
         self.PathPlanner = SimpleNamespace(stop=lambda: self.calls.append("path.stop"))
         self.MissionPlanner2D = SimpleNamespace(mode=None, party=False, mission_failed=False, too_close=False,
-                                                PID=SimpleNamespace(current_lap_id=0), start_lap=self._start_lap,
+                                                PID=SimpleNamespace(current_lap_id=0, update_config=lambda config: None),
+                                                start_lap=self._start_lap,
                                                 update_config=lambda config: None, deactivate=self._deactivate)
         self.MissionManager = FakeMissions(self)
 
@@ -47,10 +50,14 @@ class FakeExperiment:
     def process_key(self, key):
         self.Console.pump()
 
+    def target_z(self):                                     # the console sets it (its target_height_m)
+        return getattr(self.config, "SITL_target_Z", 12.0)
+
     def reset_target(self, target_xyz=None, rotate_deg=0.0):
         self.calls.append(f"reset_target({self.config.circuit_target})")
-        self.target_current = list(target_xyz) if target_xyz is not None else [100.0, 120.0, 12.0]
-        self.target_angle, self.target_velocity = 0.0, None
+        self.target_current = list(target_xyz) if target_xyz is not None else [100.0, 120.0, self.target_z()]
+        # put somewhere (a lap's start): it stands there, so a lap ends; at its own start it flies its circle again
+        self.target_angle, self.target_velocity = 0.0, None if target_xyz is None else [0.0, 0.0]
 
     def steer_target(self, velocity_xy):                    # by hand: this velocity (east, north) instead of its circle
         self.calls.append(f"steer_target({velocity_xy[0]:g}, {velocity_xy[1]:g})")
@@ -63,7 +70,7 @@ class FakeExperiment:
             time.sleep(DT)
         speed, was = self.Controller_Target.PID.config.v_max, self.target_current
         self.target_angle += speed * DT / 120.0             # the target flies a circle of 120 m
-        self.target_current = [100.0 + 120.0 * math.sin(self.target_angle), 120.0 * math.cos(self.target_angle), 12.0]
+        self.target_current = [100.0 + 120.0 * math.sin(self.target_angle), 120.0 * math.cos(self.target_angle), self.target_z()]
         if getattr(self, "target_velocity", None) is not None:
             self.target_current = [was[0] + self.target_velocity[0] * DT, was[1] + self.target_velocity[1] * DT, was[2]]
         east, north = self.target_current[0] - self.position[0], self.target_current[1] - self.position[1]
@@ -97,7 +104,8 @@ class FakeMissions:
     def ensure_mission_ready(self):                         # not interrupted, as the real takeoff
         P = self.parent
         P.calls.append("takeoff")
-        top = [P.position[0], P.position[1], 10.0]
+        console = getattr(P, "Console", None)             # as high as the console's takeoff: nothing is left for it to climb
+        top = [P.position[0], P.position[1], float(console.cfg["defaults"]["takeoff_height_m"]) if console else 10.0]
         while not P.fly_to(top, 3.0):
             self.grab_and_process()
         return True
@@ -114,11 +122,25 @@ class FakeMissions:
         while n >= (0 if final_lap else 1) and not P.should_be_closed and not P.interrupt:
             if n > 0:
                 yaw = P.yaws[-1]
-                P.reset_target((P.position[0] + 60 * math.cos(yaw), P.position[1] + 60 * math.sin(yaw), 12.0))
+                P.reset_target((P.position[0] + 60 * math.cos(yaw), P.position[1] + 60 * math.sin(yaw), P.target_z()))
                 P.MissionPlanner2D.PID.current_lap_id = 1 + n_teleport_cycles - n
                 P.MissionPlanner2D.start_lap()
             self.cycle_fly_follow()
+            P.Console.lap_end()
             n -= 1
+
+    def fly_find(self, max_duration=40.0):                  # turns in place until the target is in the frame
+        P = self.parent
+        P.calls.append("fly_find")
+        frames, seen = int(max_duration / DT), 0
+        while frames > 0 and seen < 6 and not P.interrupt and not P.should_be_closed:
+            frames -= 1
+            self.grab_and_process()
+            P.process_key(None)
+            seen = seen + 1 if P.ROI is not None else 0
+            if P.ROI is None:
+                P.yaws.append(P.yaws[-1] + math.radians(36.0) * DT)
+        return seen >= 6
 
     def cycle_fly_follow(self):
         P, planner = self.parent, self.parent.MissionPlanner2D
@@ -139,7 +161,7 @@ class FakeMissions:
                 P.position = [P.position[i] + (aim[i] - P.position[i]) / away * step for i in range(3)]
                 away -= step
             held = held + 1 if away <= P.config.follow_distance_m + 5.0 else 0
-            planner.party = held >= 20                      # the real planner counts seconds (follow_hold_s)
+            planner.party = held >= P.config.follow_hold_s / DT       # the real planner counts seconds too
 
     def set_mission_by_name(self, mission_name, R, n_laps, dynamic_orientation=False, orientation_bias_deg=90, Z=None):
         P = self.parent

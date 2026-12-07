@@ -18,6 +18,14 @@ the planners). Nothing here computes a flight.
                       the drone's state (_steps), and led by the console: each step goes through the rules again when
                       its turn comes, from where the drone then is. Whatever ends a step before its end ends the plan;
                       a plan is never resumed. No model is called while it is flown.
+    following         set_follow changes how the target is followed (the distance, the hold time, the follow
+                      controller's gains); each lap of a follow is measured here as it is flown (pump) and read with
+                      read_laps: what was changed and what came of it are both the console's own numbers.
+    a rule            when: a condition on what read_state knows (the target nearer or farther than, lost, seen, the
+                      drone far from home) and the steps flown when it comes true. The console watches it every frame
+                      while the drone is in the air; what it fires is a command as any other, through the same rules.
+                      A hold that a person, the agent or a terminal sends removes the rules: after STOP nothing
+                      starts by itself. No model is called when a rule fires.
     geometry          computed here, not by whoever asks: "20 m north of A" is go_to(place, bearing, distance),
                       "forward 30 m" is move. A flight to a point never passes nearer to the target than the follow's
                       minimum distance, and holds if the target comes that near on the way.
@@ -42,17 +50,34 @@ BODY = {"forward": 0.0, "right": 90.0, "back": 180.0, "left": 270.0}          # 
 COMPASS = {"north": 0.0, "east": 90.0, "south": 180.0, "west": 270.0}
 DIRECTIONS = tuple(BODY) + tuple(COMPASS) + ("up", "down")
 PLAYER = ("target",)      # the red player's own: never an agent's tool, and too many to record (a held key)
-PLAN_STEPS = ("takeoff", "go_to", "move", "fly_circuit", "follow", "run_laps", "return_home", "land")
+PLAN_STEPS = ("takeoff", "go_to", "move", "fly_circuit", "find_target", "follow", "run_laps", "return_home", "land")
 PLAN_MAX, PLAN_FLOWN, REPEAT_MAX = 12, 40, 10      # steps as written, steps once the repeats are written out, times
 HOME = "home"                                      # the start point: a place nobody names or removes
+# a rule's condition -> what it needs (metres / seconds / nothing) and its words
+CONDITIONS = {"target_nearer": ("metres", "the target is nearer than {metres:g} m"),
+              "target_farther": ("metres", "the target is farther than {metres:g} m"),
+              "target_lost": ("seconds", "the camera has not seen the target for {seconds:g} s"),
+              "target_seen": (None, "the camera sees the target"),
+              "far_from_home": ("metres", "the drone is farther than {metres:g} m from home")}
+LOST_S = 3.0                                       # target_lost with no seconds
+# set_follow's name of a gain -> the follow controller's own (configs/PID_params_follow_me.py). Their bounds in COMMANDS
+# are the outer loop's (utils_agentic_outer_loop.GAIN_BOUNDS): what an agent may set here is what it may set there
+GAINS = {"kp_hor": "PID_kp_hor", "kd_hor": "PID_kd_hor", "kp_ver": "PID_kp_ver", "kd_ver": "PID_kd_ver",
+         "kp_fwd": "PID_kp_fwd", "kd_fwd": "PID_kd_fwd", "filter": "alpha_filter", "filter_fwd": "alpha_filter_fwd"}
+KP, KD, FILTER = (0.1, 2.5, ""), (0.0, 0.5, ""), (0.02, 0.3, "")
+LAPS_KEPT, LAPS_READ = 50, 10                      # laps the console keeps, laps read_laps gives
+REACHED = 1.1                                      # a lap has come to the follow distance within this share of it
 
 # name -> (title, kind, {parameter: (kind, required, help[, (least, most, unit)])})
 # least and most of a number: a number, or the name of one of the limits (configs/console.json): the rule that refuses
 # and what the agent and the page are told are this one entry
 # kind of a command: flight (one at a time) / now (at the next frame) / set (at once: the console's own data);
-# of a parameter: number / integer / circuit / target_circuit / direction / place / text / steps
+# of a parameter: number / integer / circuit / target_circuit / direction / place / text / steps / condition / rule_steps
 COMMANDS = {
     "takeoff": ("Take off and hold", "flight", {}),
+    "find_target": ("Turn in place, climbing to the search height, until the camera sees the target; then hold facing it",
+                    "flight", {
+        "seconds": ("number", False, "give up after this long (default: defaults.find_seconds)", (5.0, 120.0, "s"))}),
     "follow": ("Follow the target by the camera at the follow distance, until it has been held there or is lost",
                "flight", {}),
     "run_laps": ("Follow the target for several laps: before each lap the target is put ahead of the drone", "flight", {
@@ -82,9 +107,25 @@ COMMANDS = {
     "return_home": ("Fly back over the start point and hold there", "flight", {}),
     "land": ("Land here", "flight", {}),
     "end_session": ("Land and end the session: the run's report is written", "flight", {}),
-    "hold": ("Stop what is flown, empty the queue and hold", "now", {}),
+    "hold": ("Stop what is flown, empty the queue, remove the rules and hold", "now", {}),
     "set_speed": ("Set the drone's top speed", "now", {
         "speed": ("number", True, "metres per second", ("speed_min", "speed_max", "m/s"))}),
+    "set_follow": ("Set how the target is followed: the distance, the hold time, the follow controller's gains. "
+                   "Only what is named changes", "now", {
+        "distance": ("number", False, "the follow distance, metres: the drone keeps the target this far",
+                     ("follow_distance_min_m", "follow_distance_max_m", "m")),
+        "hold_seconds": ("number", False, "how long the target is kept at the distance for a lap to count",
+                         ("follow_hold_min_s", "follow_hold_max_s", "s")),
+        "kp_hor": ("number", False, "left and right (the turn that keeps the target in the middle of the frame): the "
+                                    "gain, more is quicker and less steady", KP),
+        "kd_hor": ("number", False, "left and right: the damping, more is steadier", KD),
+        "kp_ver": ("number", False, "up and down (the climb that keeps the target in the middle): the gain", KP),
+        "kd_ver": ("number", False, "up and down: the damping", KD),
+        "kp_fwd": ("number", False, "the distance (forward and back): the gain", KP),
+        "kd_fwd": ("number", False, "the distance: the damping", KD),
+        "filter": ("number", False, "smoothing of where the target is in the frame: less is smoother and slower", FILTER),
+        "filter_fwd": ("number", False, "smoothing of the target's size in the frame (the distance): less is smoother "
+                                        "and slower", FILTER)}),
     "set_target_speed": ("Set the target's speed", "now", {
         "speed": ("number", True, "metres per second", ("speed_min", "speed_max", "m/s"))}),
     "target": ("Steer the target by hand (the red player's own: never the agent's)", "now", {
@@ -103,12 +144,27 @@ COMMANDS = {
         "north": ("number", True, "metres north of the start point")}),
     "rename_place": ("Rename a place", "set", {"name": ("text", True, "its name now"), "to": ("text", True, "its new name")}),
     "remove_place": ("Remove a place", "set", {"name": ("text", True, "its name")}),
+    "when": ("Set a rule the console watches while the drone is in the air: when the condition comes true the steps "
+             "are flown, through the rules as any command, in place of what is flown then", "set", {
+        "condition": ("condition", True, "target_nearer / target_farther: than metres; target_lost: the camera has not "
+                                         "seen it for seconds; target_seen; far_from_home: the drone, than metres"),
+        "metres": ("number", False, "for target_nearer, target_farther, far_from_home", (1.0, 1000.0, "m")),
+        "seconds": ("number", False, f"for target_lost (default {LOST_S:g})", (1.0, 60.0, "s")),
+        "steps": ("rule_steps", True, "what is flown then, each {name, params}: hold alone, or one or several of " +
+                                      ", ".join(PLAN_STEPS)),
+        "again": ("bool", False, "true: the rule stays and fires each time the condition comes true anew (default: "
+                                 "it fires once and is removed)")}),
+    "remove_rule": ("Remove a rule, or all of them", "set", {
+        "rule": ("integer", False, "its number (default: all the rules)")}),
 }
 THEN = ("bool", False, "true: start when what is flown now is finished, instead of replacing it (steps in a row)")
-NEEDS_AIR = ("follow", "run_laps", "fly_circuit", "go_to", "move")   # these take off by themselves from the ground
-READS = {"read_state": "Read the state: the drone, the target, what is flown and what waits, limits, the last "
-                       "minute's events"}
-DOING = {"takeoff": "taking off", "follow": "following the target", "run_laps": "following the target, by laps",
+NEEDS_AIR = ("find_target", "follow", "run_laps", "fly_circuit", "go_to", "move")   # these take off by themselves from the ground
+READS = {"read_state": "Read the state: the drone, the target, what is flown and what waits, the rules, limits, the "
+                       "last minute's events",
+         "read_laps": "Read the laps of following flown in this session, measured by the console: how each ended, "
+                      "its seconds, the distance kept, the target in the frame, and the follow settings it was flown with"}
+DOING = {"takeoff": "taking off", "find_target": "looking for the target", "follow": "following the target",
+         "run_laps": "following the target, by laps",
          "fly_circuit": "flying a figure", "go_to": "flying to a point", "move": "moving",
          "create_plan": "flying a plan", "return_home": "returning home", "land": "landing",
          "end_session": "landing to end the session"}
@@ -164,6 +220,20 @@ def env_value(name, root=ROOT):
     return None
 
 
+# the console's HTTP entries: path -> (method, what it is for). install() serves them; the architecture page
+# (console_architecture.py) lists them
+API = {"/console": ("GET", "the page"),
+       "/api/console": ("GET", "what the page polls: the state, the journal's new lines, the agent's status"),
+       "/api/console/setup": ("GET", "what does not change during a run: the catalog, the limits, the engine"),
+       "/api/console/read": ("GET", "read_state, word for word what the agent is given"),
+       "/api/console/laps": ("GET", "read_laps, word for word what the agent is given"),
+       "/api/console/mission": ("GET", "each line of the operator and what came of it, as cards"),
+       "/api/console/check": ("POST", "what a command would do: the rules' verdict, nothing changes"),
+       "/api/console/command": ("POST", "a command of the catalog: the entry of the buttons, a terminal and the agent alike"),
+       "/api/console/chat": ("POST", "a typed or spoken line for the agent"),
+       "/api/console/new_session": ("POST", "a new session on a chosen engine (console_demo.py only)")}
+
+
 class Refused(Exception):
     """A rule said no: why, and the parameters that would be allowed, if there are such."""
 
@@ -177,6 +247,9 @@ class Console:
         self.parent = parent                  # the Experimentor: its planners and managers fly the commands
         self.cfg = cfg or load_config()
         self.limits, self.clock = self.cfg["limits"], clock
+        height = self.cfg["defaults"].get("target_height_m")      # the target's height in a console session: above the map's roofs
+        if height is not None:
+            parent.config.SITL_target_Z = float(height)
         self.places_file = places_file        # where the places are kept between runs (None: this run only)
         places = self.cfg.get("places", [])
         if places_file and Path(places_file).is_file():
@@ -199,6 +272,9 @@ class Console:
         self.target_track = []                # (seconds, position) of the target's last second: its course is read off it
         self.track = []                       # (seconds, position) of the last second: the speed is read off it
         self.on_stop = None                   # called when hold is accepted (the agent drops its unsent commands)
+        self.rules, self.rules_made = [], 0   # the rules watched (when), and how many were ever set: a rule's number
+        self.seen_at = None                   # when the camera last saw the target, by the clock
+        self.laps, self.laps_flown, self.lap = [], 0, None     # the laps measured, how many, the one being flown
 
     # ------------------------------------------------------------------------------------------------ the journal
     def seconds(self):
@@ -238,7 +314,8 @@ class Console:
     def _within(self, params, key, low, high, unit):
         if not low <= params[key] <= high:
             allowed = min(max(params[key], low), high)
-            raise Refused(f"{key} {params[key]:g} {unit} is outside {low:g} to {high:g} {unit}",
+            unit = f" {unit}" if unit else ""
+            raise Refused(f"{key} {params[key]:g}{unit} is outside {low:g} to {high:g}{unit}",
                           instead=dict(params, **{key: allowed}))
 
     def _params(self, name, params, plan_step=False):
@@ -268,10 +345,11 @@ class Console:
                 if not isinstance(params[key], str) or not 1 <= len(params[key].strip()) <= 24:
                     raise Refused(f"{key} is a name of 1 to 24 characters")
                 out[key] = params[key].strip()
-            elif ptype == "steps":
-                out[key] = params[key]                    # checked whole, with the drone's state: _steps
+            elif ptype in ("steps", "rule_steps"):
+                out[key] = params[key]                    # checked whole: _steps (with the drone's state), _rule
             else:
-                allowed = {"circuit": CIRCUITS, "target_circuit": TARGET_CIRCUITS, "direction": DIRECTIONS}[ptype]
+                allowed = {"circuit": CIRCUITS, "target_circuit": TARGET_CIRCUITS, "direction": DIRECTIONS,
+                           "condition": tuple(CONDITIONS)}[ptype]
                 if params[key] not in allowed:
                     raise Refused(f"{key} is one of {', '.join(allowed)}")
                 out[key] = params[key]
@@ -429,7 +507,7 @@ class Console:
                             fly = {"name": "go_to", "params": {"east": round(aim["point"][0], 1) + 0.0,
                                                                "north": round(aim["point"][1], 1) + 0.0}}
                         ghost["pos"] = list(aim["point"])
-                elif name in ("fly_circuit", "follow", "run_laps"):
+                elif name in ("fly_circuit", "find_target", "follow", "run_laps"):
                     ghost["known"] = False                 # where and how they end is not known beforehand
                 elif name == "return_home":
                     ghost["pos"][:2] = [0.0, 0.0]
@@ -449,8 +527,12 @@ class Console:
         kind = COMMANDS[name][1]
         if name in ("set_target_speed", "reset_target") and getattr(self.parent, "Controller_Target", None) is None:
             raise Refused("this run has no simulated target to command")
+        if name == "find_target" and getattr(self.parent, "target_current", None) is None:
+            raise Refused("this run has no target to find")
+        if name == "set_follow":
+            more["says"] = self._follow_set(out, apply=False)
         if kind == "set":
-            more["says"] = self._place(name, out, apply=False)
+            more["says"] = self._set(name, out, apply=False)
         if kind == "flight":
             if not self.live:
                 raise Refused("this run flies its own fixed mission: start it with --mission console to command flights "
@@ -526,6 +608,237 @@ class Console:
     def _places_list(self):
         return [{"name": n, "east": p[0], "north": p[1]} for n, p in self.places.items()]
 
+    def _set(self, command, params, apply, author="operator"):
+        """A command of the console's own data: the places, the rules. What it says; with apply it is done."""
+        if command == "when":
+            return self._rule(params, apply, author)
+        if command == "remove_rule":
+            return self._rule_remove(params, apply)
+        return self._place(command, params, apply)
+
+    # ------------------------------------------------------------------------------------------------ the rules (when)
+    def _rule(self, params, apply, author):
+        """A rule: its condition and its steps, typed and inside the limits. Whether the steps can be flown is told
+        when the rule fires, from where the drone then is: they go through the rules as any command."""
+        if not self.live:
+            raise Refused("this run flies its own fixed mission: a rule would have nothing to fly")
+        condition, (needs, words) = params["condition"], CONDITIONS[params["condition"]]
+        for key in ("metres", "seconds"):
+            if key in params and key != needs:
+                raise Refused(f"{condition} takes no {key}")
+        if needs == "metres" and "metres" not in params:
+            raise Refused(f"{condition} needs metres")
+        steps = params["steps"]
+        if not isinstance(steps, list) or not 1 <= len(steps) <= PLAN_MAX:
+            raise Refused(f"a rule flies 1 to {PLAN_MAX} steps")
+        checked = []
+        for i, step in enumerate(steps):
+            name = step.get("name") if isinstance(step, dict) else None
+            if name == "hold" and len(steps) == 1:
+                checked.append({"name": "hold", "params": {}})
+                continue
+            if name not in PLAN_STEPS:
+                raise Refused(f"step {i + 1}: a rule's step is {{name, params}}, its name one of "
+                              f"{', '.join(PLAN_STEPS)}, or hold alone")
+            try:
+                checked.append({"name": name, "params": self._params(name, step.get("params") or {}, plan_step=True)})
+            except Refused as refusal:
+                raise Refused(f"step {i + 1}: {refusal.reason}")
+        if len(self.rules) >= self.limits["rules_max"]:
+            raise Refused(f"at most {self.limits['rules_max']} rules are watched: remove one first")
+        measure = {"metres": params.get("metres"), "seconds": params.get("seconds", LOST_S)}
+        text = f"when {words.format(**measure)}: " + ", ".join(self._words(s["name"], s["params"]) for s in checked) + \
+               (" (each time)" if params.get("again") else "")
+        rule = dict(measure, id=self.rules_made + 1, condition=condition, steps=checked, text=text,
+                    again=bool(params.get("again")), fired=0, was=False, since=self.clock(), author=author)
+        # true already, in the air: it fires at the next frame, and whoever set it is told so here
+        at_once = "; the condition holds already: it fires at once" if self.airborne and self._rule_true(rule, self.clock())[0] else ""
+        if not apply:
+            return text + at_once
+        self.rules_made += 1
+        self.rules.append(rule)
+        return f"Rule {rule['id']}: {text}{at_once}"
+
+    def _rule_remove(self, params, apply):
+        if not self.rules:
+            raise Refused("there are no rules")
+        gone = [r for r in self.rules if "rule" not in params or r["id"] == params["rule"]]
+        if not gone:
+            raise Refused(f"there is no rule {params['rule']}: the rules are {', '.join(str(r['id']) for r in self.rules)}")
+        if apply:
+            self.rules = [r for r in self.rules if r not in gone]
+        return "Removed: " + "; ".join(f"rule {r['id']} ({r['text']})" for r in gone)
+
+    def _rule_true(self, rule, now):
+        """(whether the rule's condition holds now, how it is said), from what read_state knows."""
+        P = self.parent
+        position, target = getattr(P, "position", None), getattr(P, "target_current", None)
+        condition = rule["condition"]
+        if condition == "far_from_home":
+            far = None if position is None else math.hypot(position[0], position[1])
+            return far is not None and far > rule["metres"], \
+                f"the drone is {far or 0:.0f} m from home, farther than {rule['metres']:g} m"
+        if target is None:
+            return False, None
+        if condition in ("target_nearer", "target_farther"):
+            if position is None:
+                return False, None
+            gap = math.dist([float(v) for v in target[:3]], [float(v) for v in position[:3]])
+            nearer = condition == "target_nearer"
+            return (gap < rule["metres"] if nearer else gap > rule["metres"]), \
+                f"the target is {gap:.0f} m away, {'nearer' if nearer else 'farther'} than {rule['metres']:g} m"
+        if condition == "target_seen":
+            return getattr(P, "ROI", None) is not None, "the camera sees the target"
+        unseen = now - max(rule["since"], self.seen_at or rule["since"])       # target_lost: counted from the rule's start
+        return unseen > rule["seconds"], f"the camera has not seen the target for {unseen:.0f} s"
+
+    def _watch(self, now):
+        """Every frame: a rule whose condition has come true fires. Its steps are a command of the console itself:
+        one step is that command, several are a plan; the rules check it as any other."""
+        fire = []
+        with self.lock:
+            if getattr(self.parent, "ROI", None) is not None:
+                self.seen_at = now
+            landing = self.current and self.current["name"] in ("takeoff", "land", "end_session")
+            if not self.rules or not self.live or not self.airborne or landing or \
+                    getattr(self.parent, "should_be_closed", False):
+                return
+            for rule in list(self.rules):
+                true, how = self._rule_true(rule, now)
+                if true and not rule["was"]:
+                    rule["fired"] += 1
+                    if not rule["again"] or rule["fired"] >= self.limits["rule_fires_max"]:
+                        self.rules.remove(rule)
+                    fire.append((rule, how, rule not in self.rules))
+                rule["was"] = true
+        for rule, how, gone in fire:
+            steps = rule["steps"]
+            name, params = (steps[0]["name"], steps[0]["params"]) if len(steps) == 1 else ("create_plan", {"steps": steps})
+            self.note("system", "rule", f"Rule {rule['id']} fires: {how}" +
+                      ("" if not gone else "; the rule is removed" if not rule["again"] else
+                       f"; the rule is removed after {rule['fired']} times"))
+            record = self.command(name, params, "system")
+            with self.lock:
+                self.records[record["id"]]["by_rule"] = f"rule {rule['id']}: {rule['text']}"
+
+    # ------------------------------------------------------------------------------------------------ the follow settings
+    def _follow_now(self):
+        """How the target is followed now: the distances, the hold time, the gains (None: no follow controller)."""
+        P, config = self.parent, self.parent.config
+        pid = getattr(P, "pid_params", None)
+        return {"distance_m": getattr(config, "follow_distance_m", None),
+                "min_distance_m": getattr(config, "follow_min_distance_m", None),
+                "max_distance_m": getattr(config, "follow_max_distance_m", None),
+                "hold_s": getattr(config, "follow_hold_s", None),
+                "gains": pid and {key: round(float(getattr(pid, attr)), 3) for key, attr in GAINS.items()}}
+
+    def _follow_set(self, params, apply):
+        """set_follow: only what is named changes. The minimum distance is not among it: the drone never flies up
+        to the target, whoever asks."""
+        P, config = self.parent, self.parent.config
+        if not params:
+            raise Refused("say what changes: " + ", ".join(COMMANDS["set_follow"][2]))
+        if "distance" in params:
+            least = float(getattr(config, "follow_min_distance_m", 15.0))
+            most = float(getattr(config, "follow_max_distance_m", 60.0))
+            if not least < params["distance"] < most:
+                raise Refused(f"the follow distance lies between the minimum {least:g} m and the maximum {most:g} m")
+        gains = [key for key in GAINS if key in params]
+        pid = getattr(P, "pid_params", None)
+        if gains and pid is None:
+            raise Refused("this engine flies point masses: it has no follow controller to tune (native and PX4 have); "
+                          "distance and hold_seconds work here",
+                          instead={k: v for k, v in params.items() if k not in GAINS} or None)
+        if apply:
+            if "distance" in params:
+                config.follow_distance_m = params["distance"]
+            if "hold_seconds" in params:
+                config.follow_hold_s = params["hold_seconds"]
+            for key in gains:
+                setattr(pid, GAINS[key], params[key])
+            P.MissionPlanner2D.update_config(config)
+            P.MissionPlanner2D.PID.update_config(config)       # the distance is a size in the frame there
+        return "the follow: " + ", ".join(f"{key} {value:g}" for key, value in params.items())
+
+    # ------------------------------------------------------------------------------------------------ the laps
+    def _lap_sample(self, now):
+        """Every frame of a follow: the lap being flown is measured, from what the console reads anyway."""
+        P = self.parent
+        planner, position = getattr(P, "MissionPlanner2D", None), getattr(P, "position", None)
+        target = getattr(P, "target_current", None)
+        if planner is None or planner.mode is None or not getattr(P, "do_follow_me", False) or position is None or target is None:
+            return
+        with self.lock:
+            lap = self.lap
+            if lap is None:
+                lap = self.lap = {"t": self.seconds(), "t0": now, "now": now, "command": self.current and self.current["id"],
+                                  "lap": getattr(planner.PID, "current_lap_id", None) or None,
+                                  "with": dict(self._follow_now(), speed_max=round(float(P.config.v_max), 1)),
+                                  "frames": 0, "seen": 0, "sum": 0.0, "min": math.inf, "max": 0.0, "reached": None,
+                                  "off": 0.0, "near": 0, "near_min": math.inf, "near_max": 0.0,
+                                  "hor": 0.0, "ver": 0.0, "centred": 0}
+            gap = math.dist([float(v) for v in target[:3]], [float(v) for v in position[:3]])
+            seen = getattr(P, "ROI", None) is not None
+            lap.update(now=now, frames=lap["frames"] + 1, seen=lap["seen"] + seen, sum=lap["sum"] + gap,
+                       min=min(lap["min"], gap), max=max(lap["max"], gap))
+            aim = lap["with"]["distance_m"]
+            if aim:
+                if lap["reached"] is None and gap <= aim * REACHED:
+                    lap["reached"] = now - lap["t0"]
+                if lap["reached"] is not None:        # since it came to the follow distance: how well it is kept
+                    lap.update(off=lap["off"] + abs(gap - aim), near=lap["near"] + 1,
+                               near_min=min(lap["near_min"], gap), near_max=max(lap["near_max"], gap))
+            pid = getattr(P, "pid_params", None)
+            if pid is not None and seen and planner.mode == "follow_target_air":      # where the target is in the frame
+                lap.update(hor=lap["hor"] + abs(float(pid.error_hor_filtered)),
+                           ver=lap["ver"] + abs(float(pid.error_ver_filtered)), centred=lap["centred"] + 1)
+
+    def lap_end(self):
+        """A lap of following has ended (the experiment's fly_laps says so, while the planner still holds how): what
+        was measured becomes a lap of read_laps."""
+        P = self.parent
+        planner = getattr(P, "MissionPlanner2D", None)
+        with self.lock:
+            lap, self.lap = self.lap, None
+            if lap is None or not lap["frames"]:
+                return None
+            result = "held" if planner.party else "too close" if getattr(planner, "too_close", False) else \
+                "lost" if planner.mission_failed else "stopped"
+            self.laps_flown += 1
+            near = lap["near"]
+            pid = getattr(P, "pid_params", None)
+            out = {"n": self.laps_flown, "t": lap["t"], "command": lap["command"], "lap": lap["lap"], "result": result,
+                   "seconds": round(lap["now"] - lap["t0"], 1),
+                   "seconds_to_distance": None if lap["reached"] is None else round(lap["reached"], 1),
+                   "distance_m": {"mean": round(lap["sum"] / lap["frames"], 1), "min": round(lap["min"], 1),
+                                  "max": round(lap["max"], 1)},
+                   # once at the follow distance: the mean metres off it, and how far apart its nearest and farthest were
+                   "kept": {"off_m": round(lap["off"] / near, 1),
+                            "swing_m": round(lap["near_max"] - lap["near_min"], 1)} if near else None,
+                   "in_view_pct": round(100.0 * lap["seen"] / lap["frames"]),
+                   # the target's mean offset from the middle of the frame, percent of its width and of its height
+                   "frame_off_pct": {"hor": round(100.0 * lap["hor"] / lap["centred"], 1),
+                                     "ver": round(100.0 * lap["ver"] / lap["centred"], 1)} if lap["centred"] else None,
+                   "flown_with": lap["with"],
+                   "gains_at_end": pid and {key: round(float(getattr(pid, attr)), 3) for key, attr in GAINS.items()}}
+            self.laps = (self.laps + [out])[-LAPS_KEPT:]
+        aim = lap["with"]["distance_m"]
+        kept = f"{out['kept']['off_m']:g} m off the {aim:g} m once there" if out["kept"] else             f"nearest {out['distance_m']['min']:g} m, it did not come to the {aim:g} m"
+        self.note("system", "flight", f"Lap {out['n']}: {result} in {out['seconds']:g} s, {kept}, the target in the "
+                                      f"frame {out['in_view_pct']}% of it", command=lap["command"])
+        return out
+
+    def read_laps(self):
+        """The laps of following flown in this session and how the target is followed now: the console's own
+        measure, the same on every engine. Nothing is left for the reader to compute but the comparison."""
+        with self.lock:
+            now, held = self._follow_now(), sum(1 for lap in self.laps if lap["result"] == "held")
+            if now["gains"] is None:
+                now["gains_note"] = "this engine flies point masses: it has no follow controller, so no gains"
+            return {"schema_version": 1, "seconds": self.seconds(), "follow_now": now, "laps_flown": self.laps_flown,
+                    "held": f"{held} of {len(self.laps)}" if self.laps else None,
+                    "flying": self.lap is not None, "laps": self.laps[-LAPS_READ:]}
+
     # ------------------------------------------------------------------------------------------------ taking a command
     def command(self, name, params=None, author="operator"):
         """Check, then accept: the record of the command (refused: with the reason). Any thread may call it."""
@@ -559,15 +872,19 @@ class Console:
                 record["text"] = self._words(name, dict(params, steps=record["plan"]))
             said = record["text"] + (f": {record['says']}" if record.get("says") else "")
             if COMMANDS[name][1] == "set":                # the console's own data: done here, at once
-                record.update(state="done", t_end=record["t"], result=self._place(name, params, apply=True))
+                record.update(state="done", t_end=record["t"], result=self._set(name, params, apply=True, author=author))
                 self.note(author, "command", record["result"], command=record["id"])
             elif name == "hold":
+                gone = 0 if author == "system" else len(self.rules)     # a rule's own hold leaves the other rules
+                if gone:
+                    self.rules = []
                 self._drop_queue("stopped")
                 landing = self.current and self.current["name"] in ("takeoff", "land", "end_session")
                 if self.current and not landing:
                     self._interrupt("stopped")
                 self.now.append(record)
                 self.note(author, "command", "Hold: the queue is emptied" +
+                          (f", {gone} rule{'s' * (gone > 1)} removed" if gone else "") +
                           (f"; the {DOING[self.current['name']]} goes on, it is not interrupted" if landing else ""),
                           command=record["id"])
                 if self.on_stop and author != "agent":
@@ -667,6 +984,8 @@ class Console:
         if position is not None:
             now = self.clock()
             self.track = [(t, p) for t, p in self.track if now - t <= 1.0] + [(now, [float(v) for v in position[:3]])]
+        self._lap_sample(self.clock())
+        self._watch(self.clock())
         while True:
             with self.lock:
                 if not self.now:
@@ -835,6 +1154,16 @@ class Console:
             self.fell_short = why                     # the plan ended by itself, short of its end
         return why or f"{len(steps)} steps flown"
 
+    def _do_find_target(self, params):
+        self._need_air()
+        seconds = params.get("seconds", float(self.cfg["defaults"]["find_seconds"]))
+        if self.parent.MissionManager.fly_find(max_duration=seconds):
+            return "the target is in the camera's view"
+        if self.parent.interrupt:
+            return None
+        self.fell_short = f"the target was not seen in {seconds:g} s"
+        return self.fell_short
+
     def _do_follow(self, params):
         self._need_air()
         P = self.parent
@@ -887,6 +1216,9 @@ class Console:
         P.config.v_max = params["speed"]
         P.MissionPlanner2D.update_config(P.config)
         P.Controller.update_config(P.config)
+
+    def _do_set_follow(self, params):
+        return self._follow_set(params, apply=True)
 
     def _do_set_target_speed(self, params):
         controller = self.parent.Controller_Target
@@ -956,7 +1288,7 @@ class Console:
                                    "left": [s["text"] for s in r["plan"] if s["state"] == "waiting"]}
                 return out
 
-            return {"schema_version": 2, "seconds": now,
+            return {"schema_version": 3, "seconds": now,
                     "run": "console" if self.live else "a fixed mission (flights are not commanded)",
                     "ending": bool(getattr(P, "should_be_closed", False)),
                     "doing": DOING[self.current["name"]] if self.current else
@@ -966,12 +1298,15 @@ class Console:
                     "follow": planner and {"mode": planner.mode, "lap": getattr(planner.PID, "current_lap_id", None),
                                            "distance_m": getattr(config, "follow_distance_m", None),
                                            "min_distance_m": getattr(config, "follow_min_distance_m", None),
+                                           "hold_s": getattr(config, "follow_hold_s", None),
+                                           "laps_flown": self.laps_flown,      # read_laps: each of them
                                            "held": bool(planner.party),
                                            "too_close": bool(getattr(planner, "too_close", False)),
                                            "lost": bool(planner.mission_failed) and
                                                    not getattr(planner, "too_close", False)},
                     "camera": {"pitch": config.cam_pitch_deg, "fov": config.fov_deg},
                     "flying": brief(self.current), "waiting": [brief(r) for r in self.queue],
+                    "rules": [{"rule": r["id"], "text": r["text"], "fired": r["fired"]} for r in self.rules],
                     "places": [{"name": HOME, "east": 0.0, "north": 0.0}] + self._places_list(),
                     "limits": self.limits, "circuits": list(CIRCUITS), "target_circuits": list(TARGET_CIRCUITS),
                     "last_minute": events[-RECENT_MAX:]}
@@ -987,7 +1322,7 @@ class Console:
         engine = {"ROS2": "PX4", "Native": "native"}.get(getattr(getattr(self.parent, "Controller", None), "name", None), "point masses")
         return {"catalog": catalog(self.limits), "limits": self.limits, "defaults": self.cfg["defaults"], "engine": engine,
                 "anchor": self.cfg["anchor"], "map": self.cfg.get("map", "photo"), "circuits": list(CIRCUITS), "target_circuits": list(TARGET_CIRCUITS),
-                "directions": list(DIRECTIONS), "plan_steps": list(PLAN_STEPS)}
+                "directions": list(DIRECTIONS), "plan_steps": list(PLAN_STEPS), "conditions": list(CONDITIONS)}
 
 
 def install(app, console, agent=None):
@@ -1026,6 +1361,10 @@ def install(app, console, agent=None):
     @app.route("/api/console/read")
     def console_read():                       # word for word what the agent is given
         return jsonify(console.read_state())
+
+    @app.route("/api/console/laps")
+    def console_laps():                       # word for word what the agent's read_laps is given
+        return jsonify(console.read_laps())
 
     @app.route("/api/console/check", methods=["POST"])
     def console_check():
