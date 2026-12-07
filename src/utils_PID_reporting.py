@@ -4,10 +4,10 @@ import pandas as pd
 import tools_plot_v2
 import tools_draw_numpy
 # ----------------------------------------------------------------------------------------------------------------------
-_OSC_HI             = 2     # crossings per window  → need_damping (lowered to catch slow drone oscillations)
+_OSC_HI             = 2     # crossings per window  → need_damping (lowered to notice slow drone oscillations)
 _ESCAPE_ABS         = 2.5   # mean_err > tol * this → need_prevent_escape (large flat error near edge)
 _CVE_DECLINE        = 0.01  # meaningful CVE drop between windows
-_CENTERING_MISALIGN = 0.15  # centering radius > this → target too off-axis to chase fwd
+_CENTERING_MISALIGN = 0.15  # centering radius > this → target too off-axis to fly forward
 _ANALYSIS_WINDOW    = 150   # rows: classify state from recent history only (prevents dilution)
 _CONV_WINDOWS       = 30    # consecutive tuner windows required to declare convergence (~30 s at 1 window/s)
 _CONV_CV_MAX        = 0.05  # max coefficient of variation in pct_ok over those windows

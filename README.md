@@ -1,6 +1,6 @@
 # Agentic Control in Physical AI: A Dual-Loop Framework for UAV Target Pursuit
 
-**A drone chases a moving target by camera. An AI agent tunes its controller between flights.**
+**A drone follows a moving target by camera, from a distance. An AI agent tunes its controller between flights.**
 
 <sub>D. Ryabokon · Institute of Information Technologies and Systems, NAS of Ukraine · [paper](paper/paper.pdf) · [slides](slides.html)</sub>
 
@@ -8,9 +8,12 @@
 
 ## The problem
 
-**Keep a fast target in the center of the frame, at a safe distance.**
+**Keep a fast target in the center of the frame, from 30 m, and never come nearer than 15 m.**
 
 Fixed PID gains cannot fit every turn: too soft, the target escapes; too hard, the drone shakes.
+
+A lap counts when the target has been kept between 15 and 60 m for 30 s without a break. Nearer than 15 m the drone
+only backs away, and the lap fails. The numbers are in [`src/configs/config_air.py`](src/configs/config_air.py).
 
 ---
 
@@ -35,13 +38,13 @@ Fixed PID gains cannot fit every turn: too soft, the target escapes; too hard, t
 
 [![Run 107: the onboard camera keeps the target in view — click to play](images/demo_poster.jpg)](shared_runs/107/video_large.mp4)
 
-<sub>Run 107, 10 laps · click to play</sub>
+<sub>Run 107, 10 laps, recorded under the earlier lap rule (see the note under the table) · click to play</sub>
 
 ---
 
 ## Result: the system reaches a working region
 
-| Run | Mission | Laps intercepted | Mean error (hor / ver) | Duration |
+| Run | Mission | Laps done | Mean error (hor / ver) | Duration |
 |---|---|---|---|---|
 | 104 | 3 laps, start `Kp = 0.15` | 2 / 3 · 67% | 0.056 / 0.126 | 184 s |
 | 105 | 3 laps | 3 / 3 · 100% | 0.038 / 0.136 | 194 s |
@@ -51,8 +54,14 @@ Fixed PID gains cannot fit every turn: too soft, the target escapes; too hard, t
 
 <sub>Runs 104–107: each starts from the gains left by the previous run · 108: a second long check · paper, Table I · logs in [`shared_runs/`](shared_runs/)</sub>
 
+**These runs were flown under an earlier lap rule.** Until 2026-12 a lap was done when the drone had come close to the
+target (4 to 7 m in these runs); the paper calls it an intercepted lap. That rule, and the code that flew it, are removed
+from this repository: the drone now follows from 30 m and never flies up to the target. The table and the logs are kept
+as they were recorded; runs under the follow rule are still to be flown, so the table says nothing yet about how well
+the distance is held.
+
 - **A few flights, not thousands:** 4 flights to reach 8 of 10 laps on a 10-lap mission; 7 of 10 on the next.
-- **Reasons beyond one metric:** run 106 had the lowest error but caught 1 of 3 laps; the agent reads the whole flight, not one number.
+- **Reasons beyond one metric:** run 106 had the lowest error but finished 1 of 3 laps; the agent reads the whole flight, not one number.
 - **Every step is replayable:** gains, logs and plots of each run are kept.
 
 ---
@@ -66,7 +75,7 @@ Fixed PID gains cannot fit every turn: too soft, the target escapes; too hard, t
 - **Explainable**<br>Every change comes with a reason and can be checked and replayed.
 - **Fits what exists**<br>Standard PID and PX4 stay as they are; only their gains are tuned.
 
-**Next:** a controlled baseline comparison, real drones, faster targets.
+**Next:** runs under the follow rule, a controlled baseline comparison, real drones.
 
 ---
 
@@ -81,6 +90,16 @@ Needs Docker (the SITL environment) and Python 3.10+.
 | Summary and lap table of a run | `cd src && python utils_experiment_analysis.py ../shared_runs/` |
 | Plots of a run: path, errors, gains | `python utils_experiment_analysis.py ../shared_runs/ --scientific` |
 | Convergence across runs | `python utils_experiment_analysis.py ../shared_runs/ --convergence --exp-min 104 --exp-max 108` |
+| The tests (no Docker): the follow distance, the console's rules | `cd src && python -m unittest discover -s tests` |
 
 All runs, logs and plots: [`shared_runs/`](shared_runs/).
 </details>
+
+---
+
+## Scope
+
+A civil research project: following and observing a simulated target from a distance, and tuning the controller that
+does it. Interception was removed in 2026-12 (the guidance law that steers into a target, the flights to the target's
+own position, the lap that ended by coming close); `src/tests/test_no_intercept.py` fails if it comes back. Weapons,
+payloads and people as targets are out of scope.

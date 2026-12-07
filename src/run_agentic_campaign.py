@@ -22,7 +22,7 @@ def run_agentic_campaign(num_runs: int = 3, n_teleport_cycles: int = 5):
     tuner = utils_agentic_outer_loop.OuterLoopAgenticTuner(folder_runs)
 
     for i in range(1, num_runs + 1):
-        print(f"\n>>> ITERATION {i}/{num_runs}: Executing Pursuit Mission...")
+        print(f"\n>>> ITERATION {i}/{num_runs}: Executing Follow Mission...")
 
         # Reload PID params config module to ensure latest gains are active
         importlib.reload(PID_params_follow_me)

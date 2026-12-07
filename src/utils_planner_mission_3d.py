@@ -17,7 +17,7 @@ class MissionPlanner:
         self.mission_min_duration = None
         self.mission_target_static = None
         self.mission_target_reached = False
-        self.tol_dist = config.tol_hit_dist_meters
+        self.tol_dist = config.tol_reach_dist_meters
 
         return
     # ----------------------------------------------------------------------------------------------------------------------
@@ -27,13 +27,9 @@ class MissionPlanner:
     def define_modes(self):
         self.mode_land_target_ground = 'land_target_ground'
         self.mode_follow_target_ground = 'follow_target_ground'
-        self.mode_approach_target_ground = 'approach_target_ground'
-        self.mode_approach_target_air = 'approach_target_air'
         self.mode_follow_target_air = 'follow_target_air'
         self.mode_hang_at_position = 'hang_at_position'
         self.mode_rotate_at_position = 'mode_rotate_at_position'
-        self.mode_preparty = 'preparty'
-        self.mode_party = 'party'
         return
     # ----------------------------------------------------------------------------------------------------------------------
     def activate(self,mode,mission_min_duration=None,mission_max_duration=None,mission_target_static=None):
@@ -89,14 +85,6 @@ class MissionPlanner:
 
         return
 # ----------------------------------------------------------------------------------------------------------------------
-    def logic_approach_target(self,position,position_target,orientation_target):
-
-        self.Controller.set_empty_queue()
-        self.Controller.set_position(position_target, orientation_target)
-        self.mission_3d_pos = position_target.reshape((1, 3))
-        self.mission_3d_yaw = [self.to_euler(orientation_target)[2]]
-        return
-# ----------------------------------------------------------------------------------------------------------------------
     def mission_follow_target_ground(self, position_target):
         if position_target is None: return
 
@@ -111,30 +99,6 @@ class MissionPlanner:
 
         return
 # ----------------------------------------------------------------------------------------------------------------------
-    def mission_approach_target_ground(self, position_target):
-
-        self.position_target_fixed = None
-
-        position, orientation = self.Controller.get_position()
-        orientation_target = self.evaluate_orientation(position, position_target)
-        loss_yaw = self.get_loss_yaw(orientation, orientation_target)
-        direction = numpy.array((position[0], position[1], 0)) - numpy.array((position_target[0], position_target[1], 0))
-
-        if numpy.linalg.norm(position[:2] - position_target[:2]) > self.config.distance_xy_target:
-            position_target_elevated = position_target + self.config.distance_xy_target * (direction / numpy.linalg.norm(direction))
-            position_target_elevated[2] = self.config.elevation_above_target
-        else:
-            position_target_elevated = position_target
-
-        if abs(loss_yaw) > 10 * numpy.pi / 180:
-            self.logic_same_yaw(position, position_target, orientation_target)
-        elif (numpy.linalg.norm(position - position_target_elevated) >= self.tol_dist):
-            self.logic_approach_target(position, position_target_elevated, orientation_target)
-        else:
-            self.mission_target_reached = True
-
-        return
-    # ----------------------------------------------------------------------------------------------------------------------
     def mission_follow_target_air(self,position_target):
 
         position, orientation = self.Controller.get_position()
@@ -190,7 +154,6 @@ class MissionPlanner:
         if   self.mode is None: return
         elif self.mode == self.mode_follow_target_ground  :self.mission_follow_target_ground(target_3d)
         elif self.mode == self.mode_follow_target_air     :self.mission_follow_target_air(target_3d)
-        elif self.mode == self.mode_approach_target_ground:self.mission_approach_target_ground(target_3d)
         elif self.mode == self.mode_hang_at_position      :self.mission_hang_at_position(target_3d)
         elif self.mode == self.mode_rotate_at_position    :self.mission_rotate_at_position(target_3d)
 

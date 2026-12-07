@@ -18,17 +18,18 @@ _HOR_EDGE_TH          = 0.25   # utils_PID_05_follow.py
 _VER_EDGE_TH          = 0.25
 _CENTERING_MISALIGN   = 0.15   # utils_PID_reporting.py
 _TUNER_INTERVAL       = 100    # frames between tuner calls
-_TH_DIAG_CODE_DEFAULT = 200    # PID_params_follow_me.py default
+# following at a distance: the defaults of configs/config_air.py, for runs whose saved config has no such keys
+_FOLLOW_DEFAULTS      = {'follow_distance_m': 30.0, 'follow_min_distance_m': 15.0, 'follow_max_distance_m': 60.0,
+                         'target_diag_px_m': 900.0}
 
 _CONFIG_KEYS = [
     'v_max', 'v_max_target', 'circuit_target', 'mission',
-    'th_diag_switch_to_follow', 'th_diag_switch_to_catch',
-    'n_frames_mode_switch', 'tol_hit_dist_meters', 'cam_pitch_deg',
+    'follow_distance_m', 'follow_min_distance_m', 'follow_max_distance_m', 'follow_hold_s', 'target_diag_px_m',
+    'tol_reach_dist_meters', 'cam_pitch_deg',
 ]
 _PID_KEYS = [
     'PID_kp_fwd', 'PID_kp_hor', 'PID_kp_ver',
     'PID_kd_fwd', 'PID_kd_hor', 'PID_kd_ver',
-    'th_diag', 'th_intercept_started', 'th_intercept_complete',
     'alpha_filter', 'alpha_filter_fwd',
 ]
 
@@ -175,10 +176,12 @@ class ExperimentAnalyzer:
 
         diag = df['diag_filtered']
         dist = df['target_distance_m'] if 'target_distance_m' in df.columns else pd.Series([float('nan')] * n)
-        th_complete = pid.get('th_intercept_complete', float('nan'))
-        th_started  = pid.get('th_intercept_started',  float('nan'))
+        follow = {k: float(cfg.get(k) if isinstance(cfg.get(k), (int, float)) else v) for k, v in _FOLLOW_DEFAULTS.items()}
+        d_min, d_max = follow['follow_min_distance_m'], follow['follow_max_distance_m']
+        # metres to the target: the simulator's own where the run logged it, else read off the target's size
+        dist_any = dist.where(dist.notna(), follow['target_diag_px_m'] / diag.where(diag > 0))
 
-        s['closing'] = {
+        s['distance'] = {
             'dist_start_m':  round(float(dist.iloc[0]),  1),
             'dist_end_m':    round(float(dist.iloc[-1]), 1),
             'dist_min_m':    round(float(dist.min()),    1),
@@ -191,58 +194,61 @@ class ExperimentAnalyzer:
         d_diag = np.diff(diag.values) / np.maximum(dt_arr[1:], 1e-3)
         d_diag_tail = d_diag[-50:] if len(d_diag) >= 50 else d_diag
         def _safe_nanmean(a): return round(float(np.nanmean(a)), 1) if len(a) > 0 and not np.all(np.isnan(a)) else float('nan')
-        s['closing_rate'] = {
+        s['size_rate'] = {
             'mean_px_per_sec':   _safe_nanmean(d_diag),
             'last50_px_per_sec': _safe_nanmean(d_diag_tail),
         }
 
-        irr = df['intercept_ready_rate'] if 'intercept_ready_rate' in df.columns else None
+        # a lap is done when its `party` flag was raised: the target held at the follow distance for follow_hold_s.
+        # Runs recorded before the follow distance existed (no follow_hold_rate column) raised the flag by another
+        # rule, removed since: the drone came close to the target. Their laps are never reported as held.
+        hold = df['follow_hold_rate'] if 'follow_hold_rate' in df.columns else None
+        earlier_rule = hold is None
         has_party = 'party' in df.columns
         party_series = df['party'] if has_party else None
-        complete_reached = bool((party_series > 0).any()) if has_party else (bool((irr >= 1.0).any()) if irr is not None else None)
+        held = bool((party_series > 0).any()) if has_party else (bool((hold >= 1.0).any()) if hold is not None else None)
 
         has_lap = 'lap_id' in df.columns
         if has_lap and df['lap_id'].nunique() > 1:
             if has_party:
-                success_by_lap = df.groupby('lap_id')['party'].apply(lambda x: (x > 0).any())
-            elif irr is not None:
-                success_by_lap = df.groupby('lap_id')['intercept_ready_rate'].apply(lambda x: (x >= 1.0).any())
+                held_by_lap = df.groupby('lap_id')['party'].apply(lambda x: (x > 0).any())
+            elif hold is not None:
+                held_by_lap = df.groupby('lap_id')['follow_hold_rate'].apply(lambda x: (x >= 1.0).any())
             else:
-                success_by_lap = pd.Series([False] * df['lap_id'].nunique())
-            n_success = int(success_by_lap.sum())
+                held_by_lap = pd.Series([False] * df['lap_id'].nunique())
+            n_held = int(held_by_lap.sum())
             n_laps = int(df['lap_id'].nunique())
-            complete_reached_summary = f"{n_success}/{n_laps}"
-            any_complete = n_success > 0
+            held_summary = f"{n_held}/{n_laps}"
+            any_held = n_held > 0
         else:
-            complete_reached_summary = str(complete_reached)
-            any_complete = complete_reached
+            held_summary = str(held)
+            any_held = held
 
-        s['intercept'] = {
-            'th_started':       th_started,
-            'th_complete':      th_complete,
-            'started_reached':  bool((irr > 0).any())   if irr is not None else None,
-            'complete_reached': any_complete,
-            'complete_reached_summary': complete_reached_summary,
-            'rate_max':         round(float(irr.max()), 3) if irr is not None else None,
-            'frames_started':   int((irr > 0).sum())    if irr is not None else None,
-            'frames_complete':  int((party_series > 0).sum()) if has_party else (int((irr >= 1.0).sum()) if irr is not None else None),
+        in_band   = (dist_any >= d_min) & (dist_any <= d_max)
+        too_close = dist_any < d_min
+        s['laps'] = {
+            'earlier_rule':      earlier_rule,
+            'follow_distance_m': follow['follow_distance_m'],
+            'min_distance_m':    d_min,
+            'max_distance_m':    d_max,
+            'held':              any_held,
+            'held_summary':      held_summary,
+            'hold_rate_max':     round(float(hold.max()), 3) if hold is not None else None,
+            'frames_in_band':    int(in_band.sum()),
+            'frames_held':       int((party_series > 0).sum()) if has_party else (int((hold >= 1.0).sum()) if hold is not None else None),
+            'frames_too_close':  int(too_close.sum()),
         }
-        if s['intercept']['complete_reached'] and not (has_lap and df['lap_id'].nunique() > 1):
-            if has_party:
-                idx = int((party_series > 0).idxmax())
-            else:
-                idx = int((irr >= 1.0).idxmax())
-            s['intercept']['frame_complete'] = idx
-            s['intercept']['time_complete']  = df['time'].iloc[idx]
+        if s['laps']['held'] and not (has_lap and df['lap_id'].nunique() > 1):
+            idx = int((party_series > 0).idxmax()) if has_party else int((hold >= 1.0).idxmax())
+            s['laps']['frame_held'] = idx
+            s['laps']['time_held']  = df['time'].iloc[idx]
 
-        th_follow = float(cfg.get('th_diag_switch_to_follow', 80))
-        th_catch  = float(cfg.get('th_diag_switch_to_catch',  40))
+        far = dist_any > d_max
         s['phases'] = {
-            'far_frames':         int((diag < th_catch).sum()),
-            'approaching_frames': int(((diag >= th_catch) & (diag < th_follow)).sum()),
-            'close_frames':       int(((diag >= th_follow) & (diag < th_complete)).sum()) if not np.isnan(th_complete) else None,
-            'intercept_frames':   int((diag >= th_complete).sum())                        if not np.isnan(th_complete) else None,
-            'far_pct':            round(100.0 * (diag < th_catch).sum() / n, 1),
+            'far_frames':       int(far.sum()),
+            'in_band_frames':   int(in_band.sum()),
+            'too_close_frames': int(too_close.sum()),
+            'far_pct':          round(100.0 * far.sum() / n, 1),
         }
 
         s['errors'] = {}
@@ -308,21 +314,24 @@ class ExperimentAnalyzer:
 
         findings = []
         n  = s['duration_frames']
-        ic = s['intercept']
+        lp = s['laps']
 
-        if ic.get('rate_max') is not None:
-            summary_str = ic.get('complete_reached_summary', '')
-            if '/' in str(summary_str):
-                findings.append(f'[INFO] intercept success rate: {summary_str} laps captured')
-            else:
-                if ic.get('complete_reached'):
-                    findings.append(f'[OK]   intercept_complete at frame {ic.get("frame_complete")} ({ic.get("time_complete")})')
-                else:
-                    pct = round(ic['rate_max'] * 100, 1)
-                    findings.append(f'[FAIL] intercept_complete NOT reached -- intercept_ready_rate peaked at {pct}% (need 100%)')
-            th_diag_saved = s['pid_final'].get('th_diag')
-            if th_diag_saved is not None and abs(th_diag_saved - _TH_DIAG_CODE_DEFAULT) > 5:
-                findings.append(f'[WARN] th_diag mismatch: saved={th_diag_saved:.0f}, code default={_TH_DIAG_CODE_DEFAULT} -- th_intercept_complete may be miscalibrated')
+        summary_str = lp.get('held_summary', '')
+        if lp.get('earlier_rule'):
+            findings.append(f'[INFO] recorded before the follow distance: laps done by the earlier rule (the drone came '
+                            f'close to the target, removed since): {summary_str}')
+        elif '/' in str(summary_str):
+            findings.append(f'[INFO] laps held at the follow distance: {summary_str}')
+        elif lp.get('held'):
+            findings.append(f'[OK]   the target was held at the follow distance: frame {lp.get("frame_held")} ({lp.get("time_held")})')
+        elif lp.get('hold_rate_max') is not None:
+            pct = round(lp['hold_rate_max'] * 100, 1)
+            findings.append(f'[FAIL] the target was NOT held at the follow distance -- the hold reached {pct}% of its time (need 100%)')
+
+        dist_min = s['distance']['dist_min_m']
+        if dist_min is not None and not np.isnan(dist_min) and dist_min < lp['min_distance_m']:
+            findings.append(f'[FAIL] nearer than the minimum distance: {dist_min} m < {lp["min_distance_m"]:g} m '
+                            f'({lp["frames_too_close"]} frames)')
 
         ver_mean     = s['errors']['ver']['mean']
         ver_edge_n   = s['edge']['ver_edge_frames']
@@ -335,7 +344,7 @@ class ExperimentAnalyzer:
         z_mean = s['velocity']['z_mean']
         xy_mean= s['velocity']['xy_mean']
         if ratio > 1.5:
-            findings.append(f'[WARN] Z dominates XY: {z_mean:.2f} vs {xy_mean:.2f} (ratio {ratio:.1f}x) -- altitude correction outweighs forward pursuit')
+            findings.append(f'[WARN] Z dominates XY: {z_mean:.2f} vs {xy_mean:.2f} (ratio {ratio:.1f}x) -- altitude correction outweighs the motion along the nose')
 
         expected  = s['tuner']['expected_firings']
         kp_fwd_end= s['tuner']['fwd']['kp_end']
@@ -346,16 +355,12 @@ class ExperimentAnalyzer:
 
         far_pct = s['phases']['far_pct']
         if far_pct > 60:
-            findings.append(f'[INFO] {far_pct}% frames in far zone (catch mode, target near-invisible)')
+            findings.append(f'[INFO] {far_pct}% frames beyond the follow band (farther than {lp["max_distance_m"]:g} m, target near-invisible)')
 
-        mean_rate = s['closing_rate']['mean_px_per_sec']
-        last_rate = s['closing_rate']['last50_px_per_sec']
-        if last_rate > mean_rate * 3 and not ic.get('complete_reached'):
-            findings.append(f'[INFO] closing accelerating at end ({last_rate:.1f} px/s vs mean {mean_rate:.1f} px/s) -- likely cut short')
-
-        dist_end = s['closing']['dist_end_m']
-        if dist_end is not None and not np.isnan(dist_end) and dist_end < 5.0 and not ic.get('complete_reached'):
-            findings.append(f'[WARN] physically {dist_end} m away but intercept not declared -- th_intercept_complete pixel threshold may not match scene scale')
+        mean_rate = s['size_rate']['mean_px_per_sec']
+        last_rate = s['size_rate']['last50_px_per_sec']
+        if last_rate > mean_rate * 3 and not lp.get('held'):
+            findings.append(f'[INFO] the target was still growing in the frame at the end ({last_rate:.1f} px/s vs mean {mean_rate:.1f} px/s) -- likely cut short')
 
         fs = s.get('final_state')
         if fs:
@@ -363,7 +368,7 @@ class ExperimentAnalyzer:
             if bad:
                 findings.append(f'[INFO] final states: ' + ', '.join(f'{ax}={fs["state_" + ax]}' for ax in bad))
             if fs.get('centering_misaligned'):
-                findings.append('[INFO] centering_misaligned=True -- forward pursuit was gated at end')
+                findings.append('[INFO] centering_misaligned=True -- flying forward was gated at end')
 
         df_ext = self._load_pid_ext(folder)
         if df_ext is not None and 'lap_id' in df_ext.columns:
@@ -402,13 +407,15 @@ class ExperimentAnalyzer:
             n = len(grp)
             row: dict = {'lap_id': int(lap_id), 'n_frames': n}
 
-            captured = False
+            held = False
             if 'party' in grp.columns:
-                captured = bool((grp['party'] > 0).any())
-            elif 'intercept_ready_rate' in grp.columns:
-                captured = bool((grp['intercept_ready_rate'] >= 1.0).any())
-            row['captured'] = int(captured)
-            row['party_YN'] = 'Y' if captured else 'N'
+                held = bool((grp['party'] > 0).any())
+            elif 'follow_hold_rate' in grp.columns:
+                held = bool((grp['follow_hold_rate'] >= 1.0).any())
+            row['held'] = int(held)
+            row['held_YN'] = 'Y' if held else 'N'
+            if 'target_distance_m' in grp.columns and grp['target_distance_m'].notna().any():
+                row['min_distance_m'] = round(float(grp['target_distance_m'].min()), 1)
 
             if 'dt_raw' in grp.columns:
                 row['duration_sec'] = round(float(grp['dt_raw'].sum()), 1)
@@ -426,11 +433,11 @@ class ExperimentAnalyzer:
                     row[f'std_error_{axis}']  = round(float(np.nanstd(e)),  3)
                     row[f'p95_error_{axis}']  = round(float(np.nanpercentile(e, 95)), 3)
 
-            # frames from lap start until diag_filtered first exceeds 80px (drone locked on)
+            # frames from the lap's start until the target is first as large as at the follow distance
             if 'diag_filtered' in grp.columns:
-                locked = (grp['diag_filtered'] > 80).values
-                idx = next((i for i, v in enumerate(locked) if v), None)
-                row['lock_on_frames'] = int(idx) if idx is not None else n
+                reached = (grp['diag_filtered'] >= _FOLLOW_DEFAULTS['target_diag_px_m'] / _FOLLOW_DEFAULTS['follow_distance_m']).values
+                idx = next((i for i, v in enumerate(reached) if v), None)
+                row['frames_to_follow_distance'] = int(idx) if idx is not None else n
 
             # mean command output per axis (distinguishes "not generated" from "suppressed")
             for axis in ('hor', 'ver', 'fwd'):
@@ -485,13 +492,14 @@ class ExperimentAnalyzer:
             'experiment':          s['experiment'],
             'duration_sec':        s.get('duration_sec'),
             'duration_frames':     s.get('duration_frames'),
-            'dist_start_m':        g('closing', 'dist_start_m'),
-            'dist_end_m':          g('closing', 'dist_end_m'),
-            'dist_min_m':          g('closing', 'dist_min_m'),
-            'diag_max_px':         g('closing', 'diag_max_px'),
-            'intercept_complete':  g('intercept', 'complete_reached_summary') or str(g('intercept', 'complete_reached')),
-            'intercept_rate_max':  g('intercept', 'rate_max'),
-            'intercept_frames_started': g('intercept', 'frames_started'),
+            'dist_start_m':        g('distance', 'dist_start_m'),
+            'dist_end_m':          g('distance', 'dist_end_m'),
+            'dist_min_m':          g('distance', 'dist_min_m'),
+            'diag_max_px':         g('distance', 'diag_max_px'),
+            'laps_held':           g('laps', 'held_summary') or str(g('laps', 'held')),
+            'hold_rate_max':       g('laps', 'hold_rate_max'),
+            'frames_in_band':      g('laps', 'frames_in_band'),
+            'frames_too_close':    g('laps', 'frames_too_close'),
             'far_pct':             g('phases', 'far_pct'),
             'error_hor_mean':      s.get('errors', {}).get('hor', {}).get('mean'),
             'error_ver_mean':      s.get('errors', {}).get('ver', {}).get('mean'),
@@ -504,14 +512,13 @@ class ExperimentAnalyzer:
             'kp_ver_end':          s.get('tuner', {}).get('ver', {}).get('kp_end'),
             'tuner_steps_fwd':     s.get('tuner', {}).get('fwd', {}).get('steps'),
             'tuner_firings':       s.get('tuner', {}).get('expected_firings'),
-            'closing_rate_mean':   g('closing_rate', 'mean_px_per_sec'),
-            'closing_rate_last50': g('closing_rate', 'last50_px_per_sec'),
+            'size_rate_mean':      g('size_rate', 'mean_px_per_sec'),
+            'size_rate_last50':    g('size_rate', 'last50_px_per_sec'),
             'v_max':               g('config', 'v_max'),
             'v_max_target':        g('config', 'v_max_target'),
             'circuit_target':      g('config', 'circuit_target'),
             'state_fwd':           fs.get('state_fwd'),
             'state_ver':           fs.get('state_ver'),
-            'th_diag_saved':       g('pid_final', 'th_diag'),
         }
 
     def compare(self, folders: list) -> pd.DataFrame:
@@ -553,24 +560,25 @@ class ExperimentAnalyzer:
         cfg = s.get('config', {})
         print(f"\nConfig:  v_max={cfg.get('v_max')} | v_max_target={cfg.get('v_max_target')} | circuit={cfg.get('circuit_target')}")
 
-        cl = s.get('closing', {})
-        ic = s.get('intercept', {})
+        cl = s.get('distance', {})
+        lp = s.get('laps', {})
         dist_start = cl.get('dist_start_m')
         if dist_start is not None and not (isinstance(dist_start, float) and np.isnan(dist_start)):
-            print(f"\nClosing: {dist_start} m -> {cl.get('dist_end_m')} m  (min {cl.get('dist_min_m')} m)")
+            print(f"\nDistance: {dist_start} m -> {cl.get('dist_end_m')} m  (min {cl.get('dist_min_m')} m)")
         print(f"Diag:    {cl.get('diag_start_px')} -> {cl.get('diag_max_px')} px")
-        if ic.get('rate_max') is not None:
-            summary_str = ic.get('complete_reached_summary', '')
-            if '/' in str(summary_str):
-                status = f"{summary_str} laps captured"
-            else:
-                rate_pct = round(ic['rate_max'] * 100, 1)
-                status = f"YES (frame {ic.get('frame_complete')})" if ic.get('complete_reached') else f"NO (rate peaked {rate_pct}%)"
-            print(f"Intercept: {status}  |  frames: {ic.get('frames_started')} started / {ic.get('frames_complete')} complete")
+        summary_str = lp.get('held_summary', '')
+        if lp.get('earlier_rule'):
+            status = f"{summary_str} laps by the earlier rule (the drone came close to the target); today's rule is to hold"
+        elif '/' in str(summary_str):
+            status = f"{summary_str} laps held"
+        else:
+            status = f"YES (frame {lp.get('frame_held')})" if lp.get('held') else "NO"
+        print(f"Follow:  {status} at {lp.get('follow_distance_m'):g} m ({lp.get('min_distance_m'):g} to {lp.get('max_distance_m'):g} m)"
+              f"  |  frames: {lp.get('frames_in_band')} in the band / {lp.get('frames_too_close')} too close")
 
         ph = s.get('phases', {})
-        cr = s.get('closing_rate', {})
-        print(f"\nPhases:  far={ph.get('far_pct')}%  approaching={ph.get('approaching_frames')}  close={ph.get('close_frames')}  intercept={ph.get('intercept_frames')}")
+        cr = s.get('size_rate', {})
+        print(f"\nPhases:  far={ph.get('far_pct')}%  in the band={ph.get('in_band_frames')}  too close={ph.get('too_close_frames')}")
         print(f"Rate:    mean={cr.get('mean_px_per_sec')} px/s  last50={cr.get('last50_px_per_sec')} px/s")
 
         err = s.get('errors', {})
@@ -594,9 +602,9 @@ class ExperimentAnalyzer:
         df_ext = self._load_pid_ext(s['folder'])
         df_laps = self.compute_lap_metrics(df_ext)
         if not df_laps.empty:
-            lap_cols = [c for c in ['lap_id', 'duration_sec', 'party_YN', 'escape_rate',
+            lap_cols = [c for c in ['lap_id', 'duration_sec', 'held_YN', 'min_distance_m', 'escape_rate',
                                     'mean_error_hor', 'mean_error_ver', 'mean_error_fwd',
-                                    'lock_on_frames'] if c in df_laps.columns]
+                                    'frames_to_follow_distance'] if c in df_laps.columns]
             print(f"\nLaps ({len(df_laps)} total):")
             print(df_laps[lap_cols].to_string(index=False))
 
@@ -608,8 +616,8 @@ class ExperimentAnalyzer:
     def print_list(self, n_last: Optional[int] = None):
         df = self.list_runs(n_last=n_last)
         cols = ['experiment', 'duration_sec', 'dist_start_m', 'dist_min_m',
-                'intercept_complete', 'far_pct', 'error_ver_mean',
-                'z_vs_xy_ratio', 'kp_fwd_end', 'closing_rate_last50']
+                'laps_held', 'far_pct', 'error_ver_mean',
+                'z_vs_xy_ratio', 'kp_fwd_end', 'size_rate_last50']
         cols = [c for c in cols if c in df.columns]
         print(df[cols].to_string(index=False))
 
@@ -646,7 +654,7 @@ class ExperimentAnalyzer:
             peaks = count_peaks(tracking_grp['error_ver']) if track_frames > 0 and 'error_ver' in tracking_grp.columns else 0
             
             mean_pitch_deg = np.rad2deg(tracking_grp['pitch_rad'].mean()) if track_frames > 0 and 'pitch_rad' in tracking_grp.columns else np.nan
-            party_detected = int((grp_ext['party'] > 0).any()) if 'party' in grp_ext.columns else 0
+            lap_held = int((grp_ext['party'] > 0).any()) if 'party' in grp_ext.columns else 0
             
             lap_stats.append({
                 'Lap ID': int(lap),
@@ -660,7 +668,7 @@ class ExperimentAnalyzer:
                 'Max Z (m)': max_z,
                 'Peaks': peaks,
                 'Mean Pitch (deg)': mean_pitch_deg,
-                'Party': party_detected
+                'Held': lap_held
             })
 
         if lap_stats:
@@ -774,14 +782,14 @@ class ExperimentAnalyzer:
                 ax.plot(df_plot['x_trg'], df_plot['y_trg'], df_plot['z_trg_aligned'], 
                         label='Target Path (Moving)', color='#ff4757', linestyle='--', linewidth=2.5)
                 ax.plot(df_plot['x'], df_plot['y'], df_plot['z'], 
-                        label='Drone Path (Pursuer)', color='#2f3542', linewidth=2)
+                        label='Drone Path', color='#2f3542', linewidth=2)
                 
                 ax.scatter(df_plot['x_trg'].iloc[0], df_plot['y_trg'].iloc[0], df_plot['z_trg_aligned'].iloc[0], 
                            color='#ff4757', marker='o', s=120, label='Target Start')
                 ax.scatter(df_plot['x'].iloc[0], df_plot['y'].iloc[0], df_plot['z'].iloc[0], 
                            color='#2f3542', marker='^', s=120, label='Drone Start')
                 
-                ax.set_title(f'3D Trajectory Pursuit Profile{title_suffix}', fontsize=14, fontweight='bold', pad=20)
+                ax.set_title(f'3D Trajectory of the Follow Flight{title_suffix}', fontsize=14, fontweight='bold', pad=20)
                 ax.set_xlabel('X Coordinate (m)', fontsize=11, labelpad=10)
                 ax.set_ylabel('Y Coordinate (m)', fontsize=11, labelpad=10)
                 ax.set_zlabel('Z Coordinate (m)', fontsize=11, labelpad=10)
@@ -950,7 +958,7 @@ class ExperimentAnalyzer:
         axes[1].grid(True, linestyle=':', alpha=0.6)
         axes[1].legend(loc='best')
 
-        # Panel 3: Intercept Success & Mission Stats
+        # Panel 3: Laps Held & Mission Stats
         def parse_success_rate(val):
             if pd.isna(val):
                 return 0.0
@@ -970,8 +978,8 @@ class ExperimentAnalyzer:
             except ValueError:
                 return 0.0
 
-        success_rate = df_runs['intercept_complete'].apply(parse_success_rate) * 100.0
-        axes[2].bar(iterations, success_rate, color='teal', alpha=0.6, width=0.4, label='Mission Intercept Success (%)')
+        success_rate = df_runs['laps_held'].apply(parse_success_rate) * 100.0
+        axes[2].bar(iterations, success_rate, color='teal', alpha=0.6, width=0.4, label='Laps Done (%)')
         if 'far_pct' in df_runs.columns:
             axes[2].plot(iterations, df_runs['far_pct'], marker='d', color='orange', linewidth=2, label='Time in Far Zone (%)')
         axes[2].set_ylabel('Percentage (%)', fontsize=11)

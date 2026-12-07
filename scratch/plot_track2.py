@@ -19,12 +19,12 @@ ax = fig.add_subplot(111, projection='3d')
 
 # Plot single lap with modern colors
 ax.plot(df_lap['x_trg'], df_lap['y_trg'], df_lap['z_trg_aligned'], label='Target Path (Moving)', color='#ff4757', linestyle='--', linewidth=2.5)
-ax.plot(df_lap['x'], df_lap['y'], df_lap['z'], label='Drone Path (Pursuer)', color='#2f3542', linewidth=2)
+ax.plot(df_lap['x'], df_lap['y'], df_lap['z'], label='Drone Path', color='#2f3542', linewidth=2)
 
 ax.scatter(df_lap['x_trg'].iloc[0], df_lap['y_trg'].iloc[0], df_lap['z_trg_aligned'].iloc[0], color='#ff4757', marker='o', s=120, label='Target Start')
 ax.scatter(df_lap['x'].iloc[0], df_lap['y'].iloc[0], df_lap['z'].iloc[0], color='#2f3542', marker='^', s=120, label='Drone Start')
 
-ax.set_title('3D Trajectory Pursuit Profile (Lap 2 - Clean View)', fontsize=14, fontweight='bold', pad=20)
+ax.set_title('3D Trajectory of the Follow Flight (Lap 2 - Clean View)', fontsize=14, fontweight='bold', pad=20)
 ax.set_xlabel('X Coordinate (m)', fontsize=11, labelpad=10)
 ax.set_ylabel('Y Coordinate (m)', fontsize=11, labelpad=10)
 ax.set_zlabel('Z Coordinate (m)', fontsize=11, labelpad=10)

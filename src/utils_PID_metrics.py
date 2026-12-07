@@ -13,15 +13,15 @@ class MetricsCollector:
         dt_clipped  = numpy.clip(dt, 1e-3, 0.05)
         closing     = numpy.diff(sq) / dt_clipped[1:]
 
-        # CVE: only count frames where fwd error is meaningful (drone needs to chase).
-        # Without this mask, hovering-at-target frames (closing≈0) pull the mean to ~0.10
-        # even when actual chase frames are efficient.
+        # CVE: only count frames where the distance error is meaningful (the drone is off the follow distance).
+        # Without this mask, frames held at the follow distance (size rate≈0) pull the mean to ~0.10
+        # even when the frames of coming to it are efficient.
         e_fwd  = df['error_fwd'].values.astype(float)
         tol_fwd = pid_params.PID_tol_fwd
-        chase_mask = numpy.abs(e_fwd[1:]) > tol_fwd
-        if chase_mask.sum() > 5:
-            scale      = numpy.percentile(numpy.abs(closing[chase_mask]), 95) + 1e-9
-            cve_global = float(numpy.nanmean(closing[chase_mask] / scale))
+        off_mask = numpy.abs(e_fwd[1:]) > tol_fwd
+        if off_mask.sum() > 5:
+            scale      = numpy.percentile(numpy.abs(closing[off_mask]), 95) + 1e-9
+            cve_global = float(numpy.nanmean(closing[off_mask] / scale))
         else:
             cve_global = float('nan')
 

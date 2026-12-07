@@ -89,7 +89,7 @@
       <div class="row"><label>flight</label>
         <button data-cmd="takeoff">Take off</button><button data-cmd="follow">Follow</button>
         <button data-cmd="return_home">Home</button><button data-cmd="land">Land</button></div>
-      <div class="row"><label>laps</label><input id="laps" type="number" min="1" value="3"><button id="lapsGo">Pursue by laps</button></div>
+      <div class="row"><label>laps</label><input id="laps" type="number" min="1" value="3"><button id="lapsGo">Follow by laps</button></div>
       <div class="row"><label>figure</label><select id="circuit"></select>
         <input id="radius" type="number" min="1" title="radius, m"><span>m ×</span><input id="circuitLaps" type="number" min="1" value="1" title="laps"><button id="circuitGo">Fly</button></div>
       <div class="row"><label>speed</label><input id="speed" type="number" step="0.5" title="the drone's top speed, m/s"><button id="speedGo">Drone</button>
@@ -242,13 +242,13 @@ document.addEventListener("keyup", e => {
 function row(name, text) { return `<span>${name}</span><div>${text}</div>`; }
 const esc = s => String(s).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
 function panel() {
-  const s = state, d = s.drone, t = s.target, p = s.pursuit;
+  const s = state, d = s.drone, t = s.target, p = s.follow;
   $("clock").textContent = `${s.run} · ${s.seconds.toFixed(0)} s` + (s.ending ? " · ending" : "");
   let html = row("doing", esc(s.doing) + (s.flying ? ` · <code>${esc(s.flying.command)}</code>` : "") +
                  (s.waiting.length ? ` · then ${s.waiting.map(w => esc(w.command)).join(", then ")}` : ""));
   html += row("drone", d ? `${d.x} east, ${d.y} north, ${d.height} m up · heading ${d.heading ?? "?"}° · ${d.speed ?? "?"} of ${d.speed_max} m/s` : "no position yet");
   html += row("target", t ? `${t.metres ?? "?"} m away, bearing ${t.bearing ?? "?"}° · ${t.speed ?? "?"} m/s · ${t.in_camera_view ? "in the camera's view" : "not in view"}` : "none");
-  if (p && (p.mode || p.intercepted || p.lost)) html += row("pursuit", [p.mode, p.lap ? "lap " + p.lap : "", p.intercepted ? "intercepted" : "", p.lost ? "lost" : ""].filter(Boolean).map(esc).join(" · "));
+  if (p && (p.mode || p.held || p.too_close || p.lost)) html += row("follow", [p.mode, p.lap ? "lap " + p.lap : "", p.distance_m ? "at " + p.distance_m + " m" : "", p.held ? "held" : "", p.too_close ? "too close" : "", p.lost ? "lost" : ""].filter(Boolean).map(esc).join(" · "));
   $("status").innerHTML = html;
   const live = s.run === "console";
   document.querySelectorAll("#controls [data-cmd], #lapsGo, #circuitGo").forEach(b => {

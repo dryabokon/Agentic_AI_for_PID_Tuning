@@ -15,12 +15,7 @@ class MissionPlanner:
 
         self.pid_params = pid_params
 
-        pid_name = getattr(config, 'PID_name', 'follow').lower()
-        if 'pn' in pid_name or 'prop' in pid_name:
-            import utils_PID_PN
-            self.PID = utils_PID_PN.PN_Follow(config, pid_params)
-        else:
-            self.PID = utils_PID_05_follow.PID_Follow(config, pid_params)
+        self.PID = utils_PID_05_follow.PID_Follow(config, pid_params)
 
         self.Reporter = utils_PID_reporting.PID_Report(config, pid_params)
         self.Tuner = utils_PID_tuner_deterministic.PID_Tuner(pid_params)
@@ -35,8 +30,11 @@ class MissionPlanner:
         self.mission_min_duration = None
         self.mission_ROI_static = None
         self.mission_target_reached = False
-        self.party = False
-        self.mission_failed = False
+        self.party = False                # the lap is done: the target was held at the follow distance
+        self.mission_failed = False       # the lap failed: the target was lost, or the drone came too near (too_close)
+        self.too_close = False
+        self.hold_since = None            # since when the target has been inside the follow band without a break
+        self.hold_rate = 0.0              # 0..1 of config.follow_hold_s
 
         self.search_left_right = -1
         self.ver_dir_at_escape = 0
@@ -62,10 +60,8 @@ class MissionPlanner:
         return res
     # ----------------------------------------------------------------------------------------------------------------------
     def define_modes(self):
-        self.mode_catch_target_air = 'catch_target_air'
         self.mode_follow_target_air = 'follow_target_air'
         self.mode_rotate_at_position = 'mode_rotate_at_position'
-        self.mode_preparty = 'preparty'
         return
     # ----------------------------------------------------------------------------------------------------------------------
     def activate(self,mode,mission_min_duration=None,mission_max_duration=None,mission_target_static=None):
@@ -83,6 +79,8 @@ class MissionPlanner:
         self.yaw_at_escape = 0.0
         self.search_yaw_offset = 0.0
         self._search_time_prev = None
+        self.hold_since = None
+        self.hold_rate = 0.0
 
         return
     # ----------------------------------------------------------------------------------------------------------------------
@@ -96,11 +94,47 @@ class MissionPlanner:
 
         return
     # ----------------------------------------------------------------------------------------------------------------------
+    def start_lap(self):
+        self.party = False
+        self.mission_failed = False
+        self.too_close = False
+        self.hold_since = None
+        self.hold_rate = 0.0
+        return
+    # ----------------------------------------------------------------------------------------------------------------------
+    def update_hold(self, distance_m, now=None):
+        # The lap's two rules, on the distance to the target (the simulator's own where it is known, else read off
+        # the target's size in the frame): nearer than the minimum fails the lap; the lap counts when the target has
+        # been kept between the minimum and the maximum for follow_hold_s without a break.
+        now = time.time() if now is None else now
+        d_min, d_max = self.PID.follow_min_distance_m, self.PID.follow_max_distance_m
+        if distance_m < d_min:
+            self.too_close = True
+            self.mission_failed = True
+            self.hold_since = None
+            self.hold_rate = 0.0
+            self.msg_diag = 'too close: %.1f m < %.1f m' % (distance_m, d_min)
+            return self.hold_rate
+        if distance_m <= d_max:
+            if self.hold_since is None:
+                self.hold_since = now
+            hold_s = float(getattr(self.config, 'follow_hold_s', 30.0))
+            self.hold_rate = 1.0 if hold_s <= 0 else min(1.0, (now - self.hold_since) / hold_s)
+        else:
+            self.hold_since = None
+            self.hold_rate = 0.0
+        if self.config.do_party and self.hold_rate >= 1.0:
+            self.party = True
+        return self.hold_rate
+    # ----------------------------------------------------------------------------------------------------------------------
     def mission_follow_target_air(self, ROI, target_current=None):
 
         if ROI is None:
             self.cnt_hit = 0
             self.cnt_miss += 1
+            if self.cnt_miss > 15:            # out of the frame for longer than a blink: the hold starts again
+                self.hold_since = None
+                self.hold_rate = 0.0
             if self.cnt_miss == 1:
                 self.ver_dir_at_escape = numpy.sign(self.pid_params.error_ver_filtered)
                 self.diag_at_escape = getattr(self.pid_params, 'diag_filtered', 0.0)
@@ -120,17 +154,18 @@ class MissionPlanner:
         self.cnt_miss=0
         self.cnt_hit+=1
 
-        if self.config.do_party and self.PID.intercept_ready_rate(ROI)>=1:
-            self.party = True
-
         eye_drone, q = self.Controller.get_position()
         roll, pitch, yaw = self.to_euler(q)
+
+        distance_m = float(numpy.linalg.norm(numpy.array(target_current) - numpy.array(eye_drone))) if target_current is not None else self.PID.distance_by_size(ROI)
+        self.update_hold(distance_m)
 
         dist_xy = numpy.linalg.norm(numpy.array(target_current[:2]) - numpy.array(eye_drone[:2])) if target_current is not None else self.config.distance_xy_target
         cmd_hor, cmd_ver,cmd_fwd = self.PID.evaluate_cmds(ROI, pitch_rad=pitch, dist_xy=dist_xy)
         if self.PID._row_pending is not None:
-            self.PID._row_pending['target_distance_m'] = (numpy.linalg.norm(numpy.array(target_current) - numpy.array(eye_drone))) if target_current is not None else numpy.nan
-            self.PID._row_pending['intercept_ready_rate'] = self.PID.intercept_ready_rate(ROI)
+            self.PID._row_pending['target_distance_m'] = distance_m if target_current is not None else numpy.nan
+            self.PID._row_pending['follow_hold_rate'] = self.hold_rate
+            self.PID._row_pending['too_close'] = int(self.too_close)
 
         velocity_lin,velocity_yaw_rad_per_sec = self.PID.evaluate_velocity_from_commands(yaw, self.config.cam_pitch_deg + pitch * 180.0 / numpy.pi, self.config.v_max, self.config.v_rpm_max, cmd_hor, cmd_ver, cmd_fwd)
         self.Controller.set_velocity(velocity_lin, [0.0, 0.0, velocity_yaw_rad_per_sec])

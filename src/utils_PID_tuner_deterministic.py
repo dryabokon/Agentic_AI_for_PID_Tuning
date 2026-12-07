@@ -62,7 +62,7 @@ class PID_Tuner:
                     self._apply(kp_attr, _KP_DOWN, _KP_LO, _KP_HI, changes)
                 else:
                     self._apply(kp_attr, _KP_UP, _KP_LO, _KP_HI, changes)
-                    far_target = fwd_err > 0.95
+                    far_target = fwd_err > 0.5            # the target is at twice the follow distance or beyond
                     if not far_target and tune_kd and self._read(row, 'cmd_sat_' + suffix) < 0.1:
                         self._apply(kd_attr, _KD_DOWN, _KD_LO, _KD_HI, changes)
 

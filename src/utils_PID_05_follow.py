@@ -23,7 +23,6 @@ class PID_Follow():
         self.req_id = 0
         self.current_lap_id = 0
         self.time_prev = None
-        self.th_diag = (self.config.SITL_H ** 2 + self.config.SITL_W ** 2) ** 0.5
         self.init_pid_params()
 
         return
@@ -70,22 +69,33 @@ class PID_Follow():
     # ----------------------------------------------------------------------------------------------------------------------
     def update_config(self, config):
         self.config = config
-        self.tol_hit_dist_meters = self.config.tol_hit_dist_meters
-        self.distance_meters_min = self.tol_hit_dist_meters * 2
+        self.tol_reach_dist_meters = self.config.tol_reach_dist_meters
+        self.distance_meters_min = self.tol_reach_dist_meters * 2
         self.distance_meters_max = self.distance_meters_min * 2  # was *3: brake zone 4× tol instead of 6×
 
         self.meters_per_sec_max = self.config.v_max
         self.meters_per_sec_min = self.meters_per_sec_max / 3.0
         self.acceleration_meters_per_sec = self.meters_per_sec_min / 10.0
 
-        self.tol_hit_dist_ang = 5 * numpy.pi / 180
-        self.distance_ang_min = self.tol_hit_dist_ang * 1
+        self.tol_reach_dist_ang = 5 * numpy.pi / 180
+        self.distance_ang_min = self.tol_reach_dist_ang * 1
         self.distance_ang_max = self.distance_ang_min * 3
         self.rpm_max = self.config.v_rpm_max
         self.rpm_min = self.rpm_max / 3.0
 
         self.rad_per_sec_max = self.rpm_max * 2 * numpy.pi / 60
         self.rad_per_sec_min = self.rpm_min * 2 * numpy.pi / 60
+
+        # following at a distance: the camera gives the target's size in the frame, and size x distance is a constant
+        # of the camera and the target (target_diag_px_m), so each distance below is also a size in pixels
+        self.follow_distance_m = float(getattr(self.config, 'follow_distance_m', 30.0))
+        self.follow_min_distance_m = float(getattr(self.config, 'follow_min_distance_m', 15.0))
+        self.follow_max_distance_m = float(getattr(self.config, 'follow_max_distance_m', 60.0))
+        self.target_diag_px_m = float(getattr(self.config, 'target_diag_px_m', 900.0))
+        if not 0.0 < self.follow_min_distance_m < self.follow_distance_m < self.follow_max_distance_m:
+            raise ValueError('the follow distances must be 0 < follow_min_distance_m < follow_distance_m < follow_max_distance_m')
+        self.diag_follow = self.target_diag_px_m / self.follow_distance_m          # the size the drone keeps
+        self.diag_min = self.target_diag_px_m / self.follow_min_distance_m         # larger than this: too near
 
         return
     # ----------------------------------------------------------------------------------------------------------------------
@@ -122,16 +132,13 @@ class PID_Follow():
         else:
             self.pid_params.diag_filtered = (1.0 - self.pid_params.alpha_filter_fwd) * self.pid_params.diag_filtered + self.pid_params.alpha_filter_fwd * diag
 
-        return (self.th_diag - self.pid_params.diag_filtered) / (self.th_diag + 1e-9)
+        # plus: the target is beyond the follow distance (fly forward); minus: it is nearer (back away)
+        return float(numpy.clip((self.diag_follow - self.pid_params.diag_filtered) / self.diag_follow, -1.0, 1.0))
     # ----------------------------------------------------------------------------------------------------------------------
-    def intercept_ready_rate(self,ROI):
+    def distance_by_size(self, ROI):
+        # metres to the target, read off its size in the frame
         diag = ((ROI[2] - ROI[0]) ** 2 + (ROI[3] - ROI[1]) ** 2) ** 0.5
-        th_start    = self.config.SITL_W*self.pid_params.th_intercept_started
-        th_complete = self.config.SITL_W*self.pid_params.th_intercept_complete
-        if diag < th_start:    return 0.0
-        if diag >= th_complete: return 1.0
-        res = (diag - th_start) / (th_complete - th_start)
-        return res
+        return self.target_diag_px_m / max(diag, 1e-6)
     # ----------------------------------------------------------------------------------------------------------------------
     def get_str_queue(self, queue):
         if len(queue) < 20:
@@ -257,16 +264,22 @@ class PID_Follow():
             max_d_ver_eff *= 5.0  # fast unwind: correction achieved, allow rapid reversal
         cmd_ver = numpy.clip(cmd_ver, self.pid_params.cmd_ver_prev - max_d_ver_eff * dt, self.pid_params.cmd_ver_prev + max_d_ver_eff * dt)
 
-        # suppress forward pursuit when target is near any edge — re-center first, then chase
+        # no flying forward while the target is near an edge of the frame: re-center first (backing away is not slowed)
         edge_suppress  = max(ver_edge_ratio, hor_edge_ratio)
-        cmd_fwd       *= max(0.0, 1.0 - edge_suppress * 0.8)
+        if cmd_fwd > 0.0:
+            cmd_fwd   *= max(0.0, 1.0 - edge_suppress * 0.8)
         max_d_fwd_down = self.pid_params.max_d_fwd * (1.0 + edge_suppress * 3.0)  # drop fwd speed quickly
         max_d_fwd_up   = self.pid_params.max_d_fwd * max(0.1, 1.0 - edge_suppress)  # slow ramp-up while edge active
         cmd_fwd = numpy.clip(cmd_fwd, self.pid_params.cmd_fwd_prev - max_d_fwd_down * dt, self.pid_params.cmd_fwd_prev + max_d_fwd_up * dt)
 
         cmd_hor = numpy.clip(cmd_hor, -1.0, 1.0)
         cmd_ver = numpy.clip(cmd_ver, -1.0, 1.0)
-        cmd_fwd = numpy.clip(cmd_fwd,  0.0, 1.0)
+        cmd_fwd = numpy.clip(cmd_fwd, -1.0, 1.0)
+
+        # the minimum distance, by the unfiltered size of this very frame: nearer than it the drone only backs away,
+        # at full speed, whatever the gains and the rate limits say
+        if ((ROI[2] - ROI[0]) ** 2 + (ROI[3] - ROI[1]) ** 2) ** 0.5 >= self.diag_min:
+            cmd_fwd = -1.0
 
         self.pid_params.cmd_hor_prev = cmd_hor
         self.pid_params.cmd_ver_prev = cmd_ver
@@ -357,7 +370,7 @@ class PID_Follow():
         theta = pitch * numpy.pi / 180.0
         cos_t = float(numpy.cos(theta))
 
-        xy_cmd = cmd_fwd                          # pure horizontal pursuit — no pitch cross-coupling
+        xy_cmd = cmd_fwd                          # along the nose, plus forward and minus back — no pitch cross-coupling
         z_cmd  = -cmd_ver / max(cos_t, 0.50)      # Z only; 1/cos_t compensates pitch-foreshortened efficiency
 
         velocity_lin = v_max * numpy.array([xy_cmd * numpy.cos(yaw),
@@ -442,7 +455,7 @@ class PID_Follow():
         # ---- 7. build velocity: XY braked, Z also braked (prevents fly-through) ----
         dist_z   = abs(error[2])
         brake_z  = numpy.clip(dist_z / (self.distance_meters_max + 1e-4), 0.0, 1.0)
-        vz_min   = self.meters_per_sec_min if dist_z > self.tol_hit_dist_meters else 0.0
+        vz_min   = self.meters_per_sec_min if dist_z > self.tol_reach_dist_meters else 0.0
 
         xy_dir = cmd[:2] / (numpy.linalg.norm(cmd[:2]) + 1e-4)
         z_dir  = numpy.sign(cmd[2]) if abs(cmd[2]) > 1e-6 else 0.0
@@ -490,7 +503,7 @@ class PID_Follow():
             return ''
         delta_dist_meters = numpy.linalg.norm(xyz_fact - xyz_plan)
 
-        if delta_dist_meters < self.tol_hit_dist_meters:
+        if delta_dist_meters < self.tol_reach_dist_meters:
             queue_positions.pop(0)
 
         xyz_error = numpy.array(xyz_plan - xyz_fact)

@@ -159,7 +159,7 @@
     <div class="bar"></div>
     <h1>Agentic Control in Physical AI</h1>
     <p class="subtitle">A Dual-Loop Framework for UAV Target Pursuit</p>
-    <p class="lead">A drone chases a moving target by camera.<br>An AI agent tunes its controller between flights.</p>
+    <p class="lead">A drone follows a moving target by camera, from a distance.<br>An AI agent tunes its controller between flights.</p>
     <p class="byline">D. Ryabokon · Institute of Information Technologies and Systems, NAS of Ukraine</p>
   </section>
 
@@ -192,7 +192,7 @@
           <path d="M512,118 C560,110 585,80 600,52" fill="none" stroke="var(--warn)" stroke-width="3" marker-end="url(#arr)"/>
           <path d="M428,128 Q370,165 356,180" fill="none" stroke="#9a9a9a" stroke-width="2.5" stroke-dasharray="5 5"/>
         </svg>
-        <figcaption>Hold the target in the center <b>for 3 s</b>, <b>5–7 m</b> away</figcaption>
+        <figcaption>Hold the target in the center <b>for 30 s</b>, from <b>30 m</b>, never nearer than <b>15 m</b></figcaption>
       </figure>
       <div class="plots">
         <figure class="case">
@@ -204,7 +204,7 @@
             <circle cx="480.0" cy="55.5" r="9" fill="var(--ink)"/>
             <circle cx="390.1" cy="100.8" r="8" fill="var(--warn)" stroke="#fff" stroke-width="2"/>
           </svg>
-          <figcaption><b>Too soft:</b> lags behind, never catches up</figcaption>
+          <figcaption><b>Too soft:</b> lags behind, the gap grows</figcaption>
         </figure>
         <figure class="case">
           <svg viewBox="0 0 520 180" role="img" aria-label="Too hard: the drone path swings around the target path with growing amplitude">
@@ -251,7 +251,7 @@
   <section class="slide">
     <h2>Result: the system reaches a working region</h2>
     <table class="cmp runs">
-      <thead><tr><th>Run</th><th>Mission</th><th>Laps intercepted</th><th>Mean error (hor / ver)</th><th>Duration</th></tr></thead>
+      <thead><tr><th>Run</th><th>Mission</th><th>Laps done</th><th>Mean error (hor / ver)</th><th>Duration</th></tr></thead>
       <tbody>
             <tr><td>104</td><td>3 laps, start Kp = 0.15</td><td><span class="pct">2 / 3</span><span class="meter"><i style="width:67%"></i></span><span class="pctn">67%</span></td><td>0.056 / 0.126</td><td>184 s</td></tr>
             <tr><td>105</td><td>3 laps</td><td><span class="pct">3 / 3</span><span class="meter"><i style="width:100%"></i></span><span class="pctn">100%</span></td><td>0.038 / 0.136</td><td>194 s</td></tr>
@@ -260,7 +260,7 @@
             <tr class="long"><td>108</td><td>10 laps</td><td><span class="pct">7 / 10</span><span class="meter"><i style="width:70%"></i></span><span class="pctn">70%</span></td><td>0.038 / 0.134</td><td>712 s</td></tr>
       </tbody>
     </table>
-    <p class="note">Runs 104–107: each starts from the gains left by the previous run · 108: a second long check · paper, Table I · logs in shared_runs/104–108</p>
+    <p class="note">Runs 104–107: each starts from the gains left by the previous run · 108: a second long check · paper, Table I · logs in shared_runs/104–108<br>Flown under the earlier lap rule (the drone came within 4–7 m of the target), removed in 2026-12: the drone now follows from 30 m. Runs under the follow rule are still to be flown</p>
     <div class="takeaways">
       <div><b>A few flights, not thousands</b><span>4 flights to reach 8 of 10 laps on a 10-lap mission; 7 of 10 on the next</span></div>
       <div><b>Reasons beyond one metric</b><span>Run 106: lowest error, but 1 of 3 laps; the agent reads the whole flight, not one number</span></div>
@@ -278,7 +278,7 @@
       <div><b>Explainable</b><span>Every change comes with a reason and can be checked and replayed</span></div>
       <div><b>Fits what exists</b><span>Standard PID and PX4 stay as they are; only their gains are tuned</span></div>
     </div>
-    <p class="next-line">Next: a controlled baseline comparison · real drones · faster targets</p>
+    <p class="next-line">Next: runs under the follow rule · a controlled baseline comparison · real drones</p>
   </section>
 
   <!-- 8 · Thank you -->

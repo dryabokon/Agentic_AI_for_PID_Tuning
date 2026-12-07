@@ -15,8 +15,7 @@ class PathPlanner:
         self.position_target_fixed = None
         self.dist_prev = numpy.inf
 
-        self.tol_dist = config.tol_hit_dist_meters
-        self.tol_party = 5.0
+        self.tol_dist = config.tol_reach_dist_meters
 
         return
     # ----------------------------------------------------------------------------------------------------------------------

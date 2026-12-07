@@ -112,12 +112,7 @@ class Experimentor():
         drone_type = getattr(self.config, 'SITL_target_object_name', 'Quad').capitalize()
         perception_type = 'GT' if not getattr(self.config, 'do_detection', False) else 'YOLO'
         
-        # Determine pursuit algorithm (Visual PID Pursuit vs Proportional Navigation)
-        pid_name = getattr(self.config, 'PID_name', 'follow').lower()
-        if 'pn' in pid_name or 'prop' in pid_name or 'nav' in pid_name:
-            algorithm_type = 'Prop. Nav (PN)'
-        else:
-            algorithm_type = 'Visual PID'
+        algorithm_type = 'Visual PID, following at %g m' % getattr(self.config, 'follow_distance_m', 30.0)
 
         df_summary = pd.DataFrame({
             'ID': [self.folder_output_current_experiment.rstrip('/').split('/')[-1]],
@@ -133,9 +128,6 @@ class Experimentor():
         pid_name = getattr(self.config, 'PID_name', 'follow').lower()
         if pid_name == 'interpolation':
             PID = utils_PID_01_interpolation.PID_Controller(self.config)
-        elif 'pn' in pid_name or 'prop' in pid_name:
-            import utils_PID_PN
-            PID = utils_PID_PN.PN_Follow(self.config, self.pid_params)
         else:
             PID = utils_PID_05_follow.PID_Follow(self.config, self.pid_params)
         return PID
@@ -168,7 +160,7 @@ class Experimentor():
     # ----------------------------------------------------------------------------------------------------------------------
     def start_target(self):
         config = copy.deepcopy(self.config)
-        config.tol_hit_dist_meters = 0.25
+        config.tol_reach_dist_meters = 0.25
         config.v_max = self.config.v_max_target
         self.Controller_Target = utils_controller_native.Controller_Native(utils_PID_01_interpolation.PID_Controller(config), None, None,do_save_log=False)
         self.PathPlanner_Target = utils_planner_path.PathPlanner(self.Controller_Target, self.config)

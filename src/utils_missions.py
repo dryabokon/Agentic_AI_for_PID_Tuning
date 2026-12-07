@@ -102,7 +102,7 @@ class MissionManager():
         Z_local_min = numpy.min(Zs)
         Z_local_variance = numpy.std(Zs)
 
-        if abs(Z_local_min-Z_global_min)<=self.parent.config.tol_hit_dist_meters and Z_local_variance<0.1 and (time.time() - self.landing_time_start >= landing_min_duration):
+        if abs(Z_local_min-Z_global_min)<=self.parent.config.tol_reach_dist_meters and Z_local_variance<0.1 and (time.time() - self.landing_time_start >= landing_min_duration):
             return True
 
         if (time.time() - self.landing_time_start >= landing_max_duration):
@@ -259,22 +259,6 @@ class MissionManager():
     def fly_land(self):
         return self.fly_land_quad()
     # ----------------------------------------------------------------------------------------------------------------------
-    def fly_dive(self):
-        pos, q = self.parent.Controller.get_position()
-        downward_dive_position = self.parent.target_current.copy()
-        downward_dive_position[-1] -= 5
-        self.parent.Controller.set_position(downward_dive_position, q)
-        
-        dive_timer = time.time()
-        while time.time() - dive_timer < 5.0:
-            #print(downward_dive_position)
-            time.sleep(0.01)
-            self.parent.HB.do_heartbeat()
-            self.grab_and_process()
-        self.stop_all()
-        self.parent.PathPlanner.stop()
-        return
-    # ----------------------------------------------------------------------------------------------------------------------
     def cycle_fly_circuit(self):
 
         queue_positions = numpy.inf
@@ -305,7 +289,7 @@ class MissionManager():
                 cnt_miss = 0
                 cnt_hit += 1
                 if self.parent.MissionPlanner2D.mode == self.parent.MissionPlanner2D.mode_rotate_at_position:
-                    if self.target_seized():
+                    if self.target_steady():
                         self.parent.MissionPlanner2D.mode = self.parent.MissionPlanner2D.mode_follow_target_air
                 else:
                     self.parent.MissionPlanner2D.mode = self.parent.MissionPlanner2D.mode_follow_target_air
@@ -327,7 +311,9 @@ class MissionManager():
 
         return
     # ----------------------------------------------------------------------------------------------------------------------
-    def draw_after_party(self,image,is_party_success):
+    def draw_after_lap(self,image,is_held):
+        # the lap's last frame, kept on the screen: a green border when the target was held at the follow distance,
+        # greyed lines when the lap failed (the target lost, or the drone nearer than the minimum)
 
         if image is None:
             return image
@@ -335,15 +321,15 @@ class MissionManager():
         if self.last_image is None:
             self.last_image = image.copy()
 
-        if is_party_success:
-            image = tools_draw_numpy.draw_rect(self.last_image.copy(), 2, 2, self.parent.W - 2, self.parent.H - 2,(0, 0, 200), w=6, alpha_transp=1)
+        if is_held:
+            image = tools_draw_numpy.draw_rect(self.last_image.copy(), 2, 2, self.parent.W - 2, self.parent.H - 2,(0, 160, 0), w=6, alpha_transp=1)
         else:
             image = self.last_image.copy()
             image[numpy.arange(0, image.shape[0],2),:self.parent.W] = 127
 
         return image
     # ----------------------------------------------------------------------------------------------------------------------
-    def target_seizure_rate(self):
+    def target_seen_rate(self):
         N = self.parent.config.n_frames_target_ready
         if len(self.parent.ROIs)<N/10:
             return 0.0
@@ -352,8 +338,9 @@ class MissionManager():
         rate = sum(I[-N:])/N
         return rate
     # ----------------------------------------------------------------------------------------------------------------------
-    def target_seized(self):
-        if self.target_seizure_rate()>=0.95:
+    def target_steady(self):
+        # the target has been in the frame for the last frames: the search ends and the following begins
+        if self.target_seen_rate()>=0.95:
             return True
 
         return False
@@ -373,8 +360,10 @@ class MissionManager():
         return
     # ----------------------------------------------------------------------------------------------------------------------
     def fly_laps(self, n_teleport_cycles=0, final_lap=True):
-        # the pursuit itself, in the air: n laps with the target put ahead of the drone, then (final_lap) one more
-        # where the target is. The operator console flies it too (utils_console.py), and may interrupt it.
+        # the following itself, in the air: n laps with the target put ahead of the drone, then (final_lap) one more
+        # where the target is. In a lap the drone finds the target, comes to the follow distance and keeps it there
+        # (utils_planner_mission_2d.update_hold). The operator console flies it too (utils_console.py), and may
+        # interrupt it.
         self.parent.do_follow_me = True
 
         n = n_teleport_cycles
@@ -390,8 +379,7 @@ class MissionManager():
                 lap_id = 1 + n_teleport_cycles - n
                 self.parent.MissionPlanner2D.PID.reset(lap_id=lap_id)
                 self.parent.Controller.set_lap_id(lap_id)
-                self.parent.MissionPlanner2D.party = False
-                self.parent.MissionPlanner2D.mission_failed = False
+                self.parent.MissionPlanner2D.start_lap()
                 self.parent.ROIs = []
                 self.last_image = None
                 self.stop_all()
@@ -479,16 +467,17 @@ class MissionManager():
                 if self.parent.ROI is not None:
                     roi = self.parent.ROI
                     target_diag_px = ((roi[2]-roi[0])**2 + (roi[3]-roi[1])**2) ** 0.5
-                    intercept_ready_rate = int(100*self.parent.MissionPlanner2D.PID.intercept_ready_rate(roi))
+                    hold_rate = int(100*self.parent.MissionPlanner2D.hold_rate)
                     msg_target += f' | {target_diag_px:.1f}px'
-                    msg_target += ' | %d%%'%intercept_ready_rate if intercept_ready_rate >0 else ''
+                    msg_target += ' | held %d%%'%hold_rate if hold_rate >0 else ''
 
             if self.parent.MissionPlanner2D.mode is not None and self.parent.MissionPlanner2D.mission_time_start is not None and self.parent.MissionPlanner2D.mission_max_duration is not None:
                 msg1 =  f' {time.time()-self.parent.MissionPlanner2D.mission_time_start:.0f}' if self.parent.MissionPlanner2D.mission_time_start is not None else ''
                 msg2 =  f'/{self.parent.MissionPlanner2D.mission_max_duration:.0f}'
                 msg_mission=f'{self.parent.MissionPlanner2D.mode}' + msg1 + msg2
 
-            if self.parent.MissionPlanner2D.party   :msg_mission = '[*] Party'
+            if self.parent.MissionPlanner2D.party   :msg_mission = '[*] Held at the follow distance'
+            if self.parent.MissionPlanner2D.too_close:msg_mission = '[!] Too close'
             msg_diag = self.parent.MissionPlanner2D.get_diag_msg()
 
         return msg_header, msg_ego1, msg_ego2, msg_target, msg_mission, msg_diag
@@ -611,7 +600,7 @@ class MissionManager():
             image = self.parent.Grabber_SITL.construct_Z_yaw_image(image, self.parent.positions, self.parent.yaws, mission_3d_pos=self.parent.PathPlanner.mission_3d_pos_gps, mission_3d_yaw=self.parent.PathPlanner.mission_3d_yaw, targets=self.parent.targets)
 
         if self.parent.MissionPlanner2D.party or self.parent.MissionPlanner2D.mission_failed:
-            image = self.draw_after_party(image,is_party_success=self.parent.MissionPlanner2D.party)
+            image = self.draw_after_lap(image,is_held=self.parent.MissionPlanner2D.party)
 
         if image is not None:
             self.parent.UI.set_image(image)

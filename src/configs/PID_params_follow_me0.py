@@ -3,10 +3,7 @@ from DL import config_base
 class pid_params(config_base.cnfg_base):
     folder_out = None
     alpha_filter     = 0.10  # smooth hor/ver tracking
-    alpha_filter_fwd = 0.10  # smooth fwd, avoid overshooting close target
-
-    th_intercept_started = 0.05
-    th_intercept_complete = 0.25
+    alpha_filter_fwd = 0.10  # smooth fwd, no overshoot of the follow distance
 
     # hor
     PID_tol_hor = 0.05

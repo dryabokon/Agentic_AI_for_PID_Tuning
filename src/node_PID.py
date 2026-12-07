@@ -95,7 +95,7 @@ class CommandNode(Node):
         self.get_logger().info('name : %s'%self.PID.name)
         self.get_logger().info('v_max : %.1f m/s'%self.PID.meters_per_sec_max)
         self.get_logger().info('v_rpm_max : %.1f' % 0)
-        self.get_logger().info('tol  : %.1f m'%self.PID.tol_hit_dist_meters)
+        self.get_logger().info('tol  : %.1f m'%self.PID.tol_reach_dist_meters)
         self.remove_log()
         self.logging_successful = False
 

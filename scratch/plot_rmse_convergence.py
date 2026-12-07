@@ -38,8 +38,8 @@ for folder in folders:
                 if 'party' in df_ext.columns and df_ext['lap_id'].nunique() > 1:
                     success_by_lap = df_ext.groupby('lap_id')['party'].apply(lambda x: (x > 0).any())
                     success_rate = success_by_lap.sum() / df_ext['lap_id'].nunique()
-                elif 'intercept_ready_rate' in df_ext.columns:
-                    success_rate = float((df_ext['intercept_ready_rate'] >= 1.0).any())
+                elif 'follow_hold_rate' in df_ext.columns:
+                    success_rate = float((df_ext['follow_hold_rate'] >= 1.0).any())
                 
                 results.append({
                     'run_id': int(folder),
@@ -71,7 +71,7 @@ sc1 = axes[0].scatter(iterations, df_res['rmse_x'], c=success_pct, cmap='RdYlGn'
 axes[0].plot(iterations, df_res['rmse_x'], color='#ff4757', alpha=0.4, linewidth=1.5, zorder=1)
 axes[0].plot(iterations, df_res['rmse_x'].rolling(window=5, min_periods=1, center=True).mean(), color='darkred', linestyle='--', linewidth=2, label='Trend (5-run mean)', zorder=2)
 axes[0].set_ylabel('RMSE X (m)', fontsize=11, fontweight='bold')
-axes[0].set_title('Longitudinal / Lateral Pursuit Error (X-axis RMSE)', fontsize=12, fontweight='bold')
+axes[0].set_title('Longitudinal / Lateral Following Error (X-axis RMSE)', fontsize=12, fontweight='bold')
 axes[0].grid(True, linestyle=':', alpha=0.6)
 axes[0].legend(loc='upper right')
 
@@ -80,7 +80,7 @@ axes[1].scatter(iterations, df_res['rmse_y'], c=success_pct, cmap='RdYlGn', edge
 axes[1].plot(iterations, df_res['rmse_y'], color='#2ed573', alpha=0.4, linewidth=1.5, zorder=1)
 axes[1].plot(iterations, df_res['rmse_y'].rolling(window=5, min_periods=1, center=True).mean(), color='darkgreen', linestyle='--', linewidth=2, label='Trend (5-run mean)', zorder=2)
 axes[1].set_ylabel('RMSE Y (m)', fontsize=11, fontweight='bold')
-axes[1].set_title('Lateral / Longitudinal Pursuit Error (Y-axis RMSE)', fontsize=12, fontweight='bold')
+axes[1].set_title('Lateral / Longitudinal Following Error (Y-axis RMSE)', fontsize=12, fontweight='bold')
 axes[1].grid(True, linestyle=':', alpha=0.6)
 axes[1].legend(loc='upper right')
 

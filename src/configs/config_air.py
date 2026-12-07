@@ -29,15 +29,24 @@ class cnfg_experiment(config_base.cnfg_base):
     PID_name = 'follow'
     v_max = v_max_target * 2.5
     v_rpm_max = 6.0
-    tol_hit_dist_meters = 3.0
+    tol_reach_dist_meters = 3.0          # a waypoint counts as reached within this
     elevation_above_target = 6
     distance_xy_target = 50
     tuner_period = 100
     # ==================================================================================================================
+    # FOLLOWING AT A DISTANCE: the drone keeps the target in the frame from follow_distance_m and backs away when it is
+    # nearer. Nearer than follow_min_distance_m fails the lap. A lap counts when the target is kept between the minimum
+    # and follow_max_distance_m for follow_hold_s without a break.
+    follow_distance_m = 30.0
+    follow_min_distance_m = 15.0
+    follow_max_distance_m = 60.0
+    follow_hold_s = 30.0
+    target_diag_px_m = 900.0             # the target's diagonal in the frame (px) x its distance (m): runs 107, 108, 113
+    # ==================================================================================================================
     # MISSIONS
     mission = 'follow_me'              # manual | follow_me | circuit | console (commanded live: /console)
     mission_max_duration = 180
-    do_party = True
+    do_party = True                      # a lap ends when the target has been held at the follow distance
     circuit = None
     # ==================================================================================================================
     # VISUALIZATION and REPORTING

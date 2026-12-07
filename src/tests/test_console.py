@@ -42,7 +42,7 @@ class RulesTests(unittest.TestCase):
         self.console.command("follow")
         self.run_all()
         record = self.console.records[0]
-        self.assertEqual((record["state"], record["result"]), ("done", "the target is intercepted"))
+        self.assertEqual((record["state"], record["result"]), ("done", "the target was held at the follow distance"))
         self.assertEqual(self.experiment.calls[:2], ["takeoff", "fly_laps(0, final_lap=True)"])
         self.assertIn("stop_all", self.experiment.calls)            # settled: nothing is left active
         self.assertIsNone(self.experiment.MissionPlanner2D.mode)
@@ -85,13 +85,13 @@ class RulesTests(unittest.TestCase):
     def test_hold_interrupts_the_flight_and_empties_the_queue(self):
         self.console.command("takeoff")
         self.run_all()
-        self.experiment.Controller_Target.PID.config.v_max = 20.0   # a target the drone does not catch
+        self.experiment.Controller_Target.PID.config.v_max = 20.0   # a target the drone does not keep up with
         self.console.command("follow")
         self.console.command("land", {"then": True})
         frames = {"n": 0}
         inner = self.experiment.frame
 
-        def frame():                                                 # the operator presses STOP during the pursuit
+        def frame():                                                 # the operator presses STOP during the follow
             inner()
             frames["n"] += 1
             if frames["n"] == 40:

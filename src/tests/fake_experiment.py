@@ -12,7 +12,8 @@ DT = 0.05                # seconds of simulated time a frame
 class FakeExperiment:
     def __init__(self, realtime=False):
         self.realtime = realtime              # True: a frame takes DT of the wall clock (the demo)
-        self.config = SimpleNamespace(v_max=7.5, cam_pitch_deg=0, fov_deg=50, circuit_target="clover")
+        self.config = SimpleNamespace(v_max=7.5, cam_pitch_deg=0, fov_deg=50, circuit_target="clover",
+                                      follow_distance_m=30.0, follow_min_distance_m=15.0)
         self.position, self.yaws = [0.0, 0.0, 0.0], [0.0]
         self.target_current, self.target_angle = [100.0, 120.0, 12.0], 0.0
         self.ROI, self.ROIs = None, []
@@ -30,10 +31,14 @@ class FakeExperiment:
         self.Controller_Target = SimpleNamespace(PID=SimpleNamespace(config=target_config),
                                                  update_config=lambda config: self.calls.append("target.update_config"))
         self.PathPlanner = SimpleNamespace(stop=lambda: self.calls.append("path.stop"))
-        self.MissionPlanner2D = SimpleNamespace(mode=None, party=False, mission_failed=False,
-                                                PID=SimpleNamespace(current_lap_id=0),
+        self.MissionPlanner2D = SimpleNamespace(mode=None, party=False, mission_failed=False, too_close=False,
+                                                PID=SimpleNamespace(current_lap_id=0), start_lap=self._start_lap,
                                                 update_config=lambda config: None, deactivate=self._deactivate)
         self.MissionManager = FakeMissions(self)
+
+    def _start_lap(self):
+        planner = self.MissionPlanner2D
+        planner.party = planner.mission_failed = planner.too_close = False
 
     def _deactivate(self):
         self.MissionPlanner2D.mode = None
@@ -105,7 +110,7 @@ class FakeMissions:
                 yaw = P.yaws[-1]
                 P.reset_target((P.position[0] + 60 * math.cos(yaw), P.position[1] + 60 * math.sin(yaw), 12.0))
                 P.MissionPlanner2D.PID.current_lap_id = 1 + n_teleport_cycles - n
-                P.MissionPlanner2D.party = P.MissionPlanner2D.mission_failed = False
+                P.MissionPlanner2D.start_lap()
             self.cycle_fly_follow()
             n -= 1
 
@@ -113,12 +118,22 @@ class FakeMissions:
         P, planner = self.parent, self.parent.MissionPlanner2D
         planner.mode = "follow_target_air"
         fixed = list(P.target_current)                      # a lap's target stands still: the laps end
+        held = 0                                            # frames at the follow distance, in a row
         while not planner.mission_failed and not planner.party and not P.should_be_closed and not P.interrupt:
             self.grab_and_process()
             P.process_key(None)
             aim = fixed if P.MissionPlanner2D.PID.current_lap_id else P.target_current
-            if math.dist(aim, P.position) < 3.0 or P.fly_to(aim, P.config.v_max):
-                planner.party = True
+            away = math.dist(aim, P.position)
+            if away < P.config.follow_min_distance_m:       # as the real planner: nearer than the minimum fails
+                planner.too_close = planner.mission_failed = True
+                continue
+            if away > P.config.follow_distance_m:           # come to the follow distance, never to the target
+                step = min(P.config.v_max * DT, away - P.config.follow_distance_m)
+                P.yaws.append(math.atan2(aim[1] - P.position[1], aim[0] - P.position[0]))
+                P.position = [P.position[i] + (aim[i] - P.position[i]) / away * step for i in range(3)]
+                away -= step
+            held = held + 1 if away <= P.config.follow_distance_m + 5.0 else 0
+            planner.party = held >= 20                      # the real planner counts seconds (follow_hold_s)
 
     def set_mission_by_name(self, mission_name, R, n_laps, dynamic_orientation=False, orientation_bias_deg=90, Z=None):
         P = self.parent

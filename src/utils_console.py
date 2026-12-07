@@ -33,8 +33,9 @@ RECENT_S, RECENT_MAX = 60.0, 20
 # target_circuit
 COMMANDS = {
     "takeoff": ("Take off and hold", "flight", {}),
-    "follow": ("Pursue the target by the camera until it is intercepted or lost", "flight", {}),
-    "run_laps": ("Pursue the target for several laps: before each lap the target is put ahead of the drone", "flight", {
+    "follow": ("Follow the target by the camera at the follow distance, until it has been held there or is lost",
+               "flight", {}),
+    "run_laps": ("Follow the target for several laps: before each lap the target is put ahead of the drone", "flight", {
         "laps": ("integer", True, "how many laps")}),
     "fly_circuit": ("Fly a figure from where the drone is", "flight", {
         "name": ("circuit", True, "the figure"),
@@ -55,7 +56,7 @@ THEN = ("bool", False, "true: start when what is flown now is finished, instead 
 NEEDS_AIR = ("follow", "run_laps", "fly_circuit")       # these take off by themselves when the drone is on the ground
 READS = {"read_state": "Read the state: the drone, the target, what is flown and what waits, limits, the last "
                        "minute's events"}
-DOING = {"takeoff": "taking off", "follow": "pursuing the target", "run_laps": "pursuing the target, by laps",
+DOING = {"takeoff": "taking off", "follow": "following the target", "run_laps": "following the target, by laps",
          "fly_circuit": "flying a figure", "return_home": "returning home", "land": "landing",
          "end_session": "landing to end the session"}
 
@@ -358,22 +359,26 @@ class Console:
         self.parent.MissionManager.ensure_mission_ready()
         self.airborne = True
 
-    def _pursuit(self):
+    def _followed(self):
         planner = self.parent.MissionPlanner2D
-        return "the target is intercepted" if planner.party else "the target is lost" if planner.mission_failed else None
+        if planner.party:
+            return "the target was held at the follow distance"
+        if getattr(planner, "too_close", False):
+            return "the drone came nearer than the minimum distance"
+        return "the target is lost" if planner.mission_failed else None
 
     def _do_follow(self, params):
         self._need_air()
         P = self.parent
-        P.MissionPlanner2D.party = P.MissionPlanner2D.mission_failed = False
+        P.MissionPlanner2D.start_lap()
         P.ROIs, P.MissionManager.last_image = [], None
         P.MissionManager.fly_laps(0)
-        return self._pursuit()
+        return self._followed()
 
     def _do_run_laps(self, params):
         self._need_air()
         self.parent.MissionManager.fly_laps(params["laps"], final_lap=False)
-        return self._pursuit()
+        return self._followed()
 
     def _do_fly_circuit(self, params):
         self._need_air()
@@ -475,8 +480,13 @@ class Console:
                              ("holding" if self.airborne else "on the ground") if self.live else "flying its mission",
                     "airborne": self.airborne if self.live else None,
                     "drone": drone, "target": seen,
-                    "pursuit": planner and {"mode": planner.mode, "lap": getattr(planner.PID, "current_lap_id", None),
-                                            "intercepted": bool(planner.party), "lost": bool(planner.mission_failed)},
+                    "follow": planner and {"mode": planner.mode, "lap": getattr(planner.PID, "current_lap_id", None),
+                                           "distance_m": getattr(config, "follow_distance_m", None),
+                                           "min_distance_m": getattr(config, "follow_min_distance_m", None),
+                                           "held": bool(planner.party),
+                                           "too_close": bool(getattr(planner, "too_close", False)),
+                                           "lost": bool(planner.mission_failed) and
+                                                   not getattr(planner, "too_close", False)},
                     "camera": {"pitch": config.cam_pitch_deg, "fov": config.fov_deg},
                     "flying": brief(self.current), "waiting": [brief(r) for r in self.queue],
                     "limits": self.limits, "circuits": list(CIRCUITS), "target_circuits": list(TARGET_CIRCUITS),

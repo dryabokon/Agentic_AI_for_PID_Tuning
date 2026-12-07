@@ -25,16 +25,16 @@ class PID_Controller():
     # ---------------------------------------------------------------------------------------------------------------------
     def update_config(self,config):
         self.config = config
-        self.tol_hit_dist_meters = self.config.tol_hit_dist_meters
-        self.distance_meters_min = self.tol_hit_dist_meters * 2
+        self.tol_reach_dist_meters = self.config.tol_reach_dist_meters
+        self.distance_meters_min = self.tol_reach_dist_meters * 2
         self.distance_meters_max = self.distance_meters_min * 3
 
         self.meters_per_sec_max = self.config.v_max
         self.meters_per_sec_min = self.meters_per_sec_max/3.0
         self.acceleration_meters_per_sec = self.meters_per_sec_min/10.0
 
-        self.tol_hit_dist_ang = 5 * numpy.pi / 180
-        self.distance_ang_min = self.tol_hit_dist_ang * 1
+        self.tol_reach_dist_ang = 5 * numpy.pi / 180
+        self.distance_ang_min = self.tol_reach_dist_ang * 1
         self.distance_ang_max = self.distance_ang_min * 3
         self.rpm_max = self.config.v_rpm_max
         self.rpm_min = self.rpm_max/3.0
@@ -115,8 +115,8 @@ class PID_Controller():
         delta_dist_meters = numpy.linalg.norm(xyz_fact - xyz_plan)
         delta_dist_ang    = abs(self.quaternion_to_euler(qdr_fact)[2] - self.quaternion_to_euler(qdr_plan)[2])
 
-        #if (delta_dist_meters < self.tol_hit_dist_meters) and (delta_dist_ang < self.tol_hit_dist_ang):
-        if (delta_dist_meters < self.tol_hit_dist_meters):
+        #if (delta_dist_meters < self.tol_reach_dist_meters) and (delta_dist_ang < self.tol_reach_dist_ang):
+        if (delta_dist_meters < self.tol_reach_dist_meters):
             queue_positions.pop(0)
 
         vxyz_plan = self.compute_linear_velocity_PID(xyz_fact, xyz_plan)

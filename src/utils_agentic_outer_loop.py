@@ -97,10 +97,15 @@ class OuterLoopAgenticTuner:
         state_fwd = fs.get('state_fwd', 'ok')
         misaligned = fs.get('centering_misaligned', False)
 
-        ic = summary.get('intercept', {})
-        captured_summary = ic.get('complete_reached_summary', '0/0')
+        laps = summary.get('laps', {})
+        held_summary = laps.get('held_summary', '0/0')
+        too_close = laps.get('frames_too_close', 0) or 0
 
-        reasoning.append(f"  * Intercept Laps Captured: {captured_summary}")
+        if laps.get('earlier_rule'):
+            reasoning.append(f"  * Recorded before the follow distance (laps by the earlier rule, removed since): {held_summary}")
+        else:
+            reasoning.append(f"  * Laps held at the follow distance ({laps.get('follow_distance_m', 30.0):g} m): {held_summary}")
+        reasoning.append(f"  * Frames nearer than the minimum distance ({laps.get('min_distance_m', 15.0):g} m): {too_close}")
         reasoning.append(f"  * Tracking Errors (mean): hor={hor_mean:.3f}, ver={ver_mean:.3f}, fwd={fwd_mean:.3f}")
         reasoning.append(f"  * Velocity Z/XY Ratio: {z_ratio:.2f}x | Far Zone: {far_pct:.1f}%")
         reasoning.append(f"  * Final Axis States: hor={state_hor}, ver={state_ver}, fwd={state_fwd} | Centering Misaligned={misaligned}")
@@ -130,12 +135,21 @@ class OuterLoopAgenticTuner:
             updated_params['PID_kd_hor'] = new_kd
             reasoning.append(f"  [ACTION] Horizontal heading damping: PID_kp_hor {old_kp:.2f}->{new_kp:.2f}, PID_kd_hor {old_kd:.2f}->{new_kd:.2f}")
 
-        # Rule 3: Forward Pursuit Closing Speed (Far Zone / Catch Mode)
-        if (far_pct > 50.0 or state_fwd == 'need_gain') and not misaligned:
+        # Rule 3: The Distance Axis. The drone came nearer than the minimum: soften the gain and damp it, before
+        # anything else. Else, if it stays beyond the follow band or is slow to reach the follow distance: more gain.
+        if too_close > 0:
+            old_kp = current_params.get('PID_kp_fwd', 1.10)
+            old_kd = current_params.get('PID_kd_fwd', 0.05)
+            new_kp = max(GAIN_BOUNDS['PID_kp_fwd'][0], old_kp - 0.10)
+            new_kd = min(GAIN_BOUNDS['PID_kd_fwd'][1], old_kd + 0.02)
+            updated_params['PID_kp_fwd'] = new_kp
+            updated_params['PID_kd_fwd'] = new_kd
+            reasoning.append(f"  [ACTION] Softened the distance axis: PID_kp_fwd {old_kp:.2f}->{new_kp:.2f}, PID_kd_fwd {old_kd:.2f}->{new_kd:.2f} (the drone came nearer than the minimum distance, {too_close} frames)")
+        elif (far_pct > 50.0 or state_fwd == 'need_gain') and not misaligned:
             old_kp = current_params.get('PID_kp_fwd', 1.10)
             new_kp = min(GAIN_BOUNDS['PID_kp_fwd'][1], old_kp + 0.10)
             updated_params['PID_kp_fwd'] = new_kp
-            reasoning.append(f"  [ACTION] Increased forward gain: PID_kp_fwd {old_kp:.2f}->{new_kp:.2f} (boost closing speed, far_pct={far_pct:.1f}%)")
+            reasoning.append(f"  [ACTION] Increased forward gain: PID_kp_fwd {old_kp:.2f}->{new_kp:.2f} (reach the follow distance sooner, far_pct={far_pct:.1f}%)")
 
         # Rule 4: Centering Misalignment Gating & Filtering
         if misaligned:
