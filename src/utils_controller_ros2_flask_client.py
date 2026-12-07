@@ -7,6 +7,7 @@ from scipy.spatial.transform import Rotation
 class Controller_ROS2_Flask():
     def __init__(self,flask_connection,PX4_Airsim_sync):
         self.name = 'ROS2'
+        self.http = requests.Session()        # one kept connection: a connection a request runs Windows out of ports in two minutes of flight
         self.PX4_Airsim_sync = PX4_Airsim_sync
         self.flask_connection = None
         if not self.check_is_available(flask_connection):
@@ -36,7 +37,7 @@ class Controller_ROS2_Flask():
             sock.close()
 
             try:
-                res = requests.get(f'{flask_connection}/health_check', timeout=2)
+                res = self.http.get(f'{flask_connection}/health_check', timeout=2)
                 if res.status_code != 200:
                     return False
             except Exception:
@@ -48,7 +49,7 @@ class Controller_ROS2_Flask():
         return
     # ---------------------------------------------------------------------------------------------------------------------
     def health_check(self):
-        res = requests.get(f'{self.flask_connection}/health_check')
+        res = self.http.get(f'{self.flask_connection}/health_check')
         print(f'SITL server health_check: {self.flask_connection} ' + 'OK' if res.status_code == 200 else 'ERROR')
         return
     # ---------------------------------------------------------------------------------------------------------------------
@@ -72,7 +73,7 @@ class Controller_ROS2_Flask():
             roll, pitch, yaw = self.to_euler(q)
             return position,self.from_euler(roll, -pitch, yaw)
     # ---------------------------------------------------------------------------------------------------------------------
-    def set_velocity0(self,linear_xyz, angular_xyz):return requests.post(f'{self.flask_connection}/set_velocity',json={'linear_x': float(linear_xyz[0]), 'linear_y': float(linear_xyz[1]), 'linear_z': float(linear_xyz[2]),'angular_x': float(angular_xyz[0]), 'angular_y': float(angular_xyz[1]), 'angular_z': float(angular_xyz[2])})
+    def set_velocity0(self,linear_xyz, angular_xyz):return self.http.post(f'{self.flask_connection}/set_velocity',json={'linear_x': float(linear_xyz[0]), 'linear_y': float(linear_xyz[1]), 'linear_z': float(linear_xyz[2]),'angular_x': float(angular_xyz[0]), 'angular_y': float(angular_xyz[1]), 'angular_z': float(angular_xyz[2])})
     def set_velocity(self,linear_xyz, angular_xyz):
         max_retries = 3
         for i in range(max_retries):
@@ -82,7 +83,7 @@ class Controller_ROS2_Flask():
                 continue
         return
     # ---------------------------------------------------------------------------------------------------------------------
-    def set_velocity_by_optical_error0(self, error_fwd, error_ver, error_hor):return requests.post(f'{self.flask_connection}/set_velocity_by_optical_error',json={'error_fwd': float(error_fwd), 'error_ver': float(error_ver), 'error_hor': float(error_hor)})
+    def set_velocity_by_optical_error0(self, error_fwd, error_ver, error_hor):return self.http.post(f'{self.flask_connection}/set_velocity_by_optical_error',json={'error_fwd': float(error_fwd), 'error_ver': float(error_ver), 'error_hor': float(error_hor)})
     # ---------------------------------------------------------------------------------------------------------------------
     def set_velocity_by_optical_error(self, error_fwd, error_ver, error_hor):
         max_retries = 3
@@ -94,27 +95,27 @@ class Controller_ROS2_Flask():
     # ---------------------------------------------------------------------------------------------------------------------
     def set_position(self,position, orientation):
         position_corrected, orientation_corrected = self.convert_to_PX4(position,orientation)
-        return requests.post(f'{self.flask_connection}/set_position', json={"position": [float(position_corrected[0]), float(position_corrected[1]), float(position_corrected[2])],"orientation": [float(orientation_corrected[0]), float(orientation_corrected[1]), float(orientation_corrected[2]), float(orientation_corrected[3])]})
-    def set_empty_queue(self):return requests.post(f'{self.flask_connection}/set_empty_queue')
-    def set_orbit_0(self,velocity,period):return requests.post(f'{self.flask_connection}/set_orbit_0',json={"velocity": float(velocity),"period": float(period)})
-    def set_orbit_8(self,velocity,period):return requests.post(f'{self.flask_connection}/set_orbit_8',json={"velocity": float(velocity),"period": float(period)})
-    def set_config0(self,config):return requests.post(f'{self.flask_connection}/set_config',json={"v_max": float(config.v_max),"v_rpm_max": float(config.v_rpm_max)})
+        return self.http.post(f'{self.flask_connection}/set_position', json={"position": [float(position_corrected[0]), float(position_corrected[1]), float(position_corrected[2])],"orientation": [float(orientation_corrected[0]), float(orientation_corrected[1]), float(orientation_corrected[2]), float(orientation_corrected[3])]})
+    def set_empty_queue(self):return self.http.post(f'{self.flask_connection}/set_empty_queue')
+    def set_orbit_0(self,velocity,period):return self.http.post(f'{self.flask_connection}/set_orbit_0',json={"velocity": float(velocity),"period": float(period)})
+    def set_orbit_8(self,velocity,period):return self.http.post(f'{self.flask_connection}/set_orbit_8',json={"velocity": float(velocity),"period": float(period)})
+    def set_config0(self,config):return self.http.post(f'{self.flask_connection}/set_config',json={"v_max": float(config.v_max),"v_rpm_max": float(config.v_rpm_max)})
 
     def land(self):
         if not self.flask_connection: return None
-        return requests.post(f'{self.flask_connection}/land')
+        return self.http.post(f'{self.flask_connection}/land')
     def arm(self):
         if not self.flask_connection: return None
-        return requests.post(f'{self.flask_connection}/arm')
+        return self.http.post(f'{self.flask_connection}/arm')
     def takeoff(self):
         if not self.flask_connection: return None
-        return requests.post(f'{self.flask_connection}/takeoff',json={"altitude": 2.5})
+        return self.http.post(f'{self.flask_connection}/takeoff',json={"altitude": 2.5})
     def takeoff_complete(self):return
     def upload_landing_mission(self):
         max_retries = 5
         for _ in range(max_retries):
             try:
-                res = requests.post(f'{self.flask_connection}/upload_landing_mission', timeout=6)
+                res = self.http.post(f'{self.flask_connection}/upload_landing_mission', timeout=6)
                 if res.status_code == 200:
                     print('upload_landing_mission: ok')
                     return True
@@ -128,7 +129,7 @@ class Controller_ROS2_Flask():
         max_retries = 5
         for _ in range(max_retries):
             try:
-                res = requests.post(f'{self.flask_connection}/upload_circuit_mission', json=payload, timeout=8)
+                res = self.http.post(f'{self.flask_connection}/upload_circuit_mission', json=payload, timeout=8)
                 if res.status_code == 200:
                     print(f'upload_circuit_mission: ok ({len(waypoints_gps)} wps, {n_laps} laps)')
                     return True
@@ -136,10 +137,10 @@ class Controller_ROS2_Flask():
                 pass
         print('upload_circuit_mission: failed after retries')
         return False
-    def get_mission_state(self):return json.loads(requests.get(f'{self.flask_connection}/get_mission_state').text.strip())
+    def get_mission_state(self):return json.loads(self.http.get(f'{self.flask_connection}/get_mission_state').text.strip())
     # ---------------------------------------------------------------------------------------------------------------------
     def get_mavros_state0(self):
-        res = requests.get(f'{self.flask_connection}/get_mavros_state')
+        res = self.http.get(f'{self.flask_connection}/get_mavros_state')
         if res.status_code == 200:
             res = json.loads(res.text.strip())
         else:
@@ -157,16 +158,16 @@ class Controller_ROS2_Flask():
     # ---------------------------------------------------------------------------------------------------------------------
     def set_lap_id(self, lap_id):
         try:
-            requests.post(f'{self.flask_connection}/set_lap_id', json={'lap_id': int(lap_id)}, timeout=1)
+            self.http.post(f'{self.flask_connection}/set_lap_id', json={'lap_id': int(lap_id)}, timeout=1)
         except Exception:
             pass
     # ---------------------------------------------------------------------------------------------------------------------
     def set_mode(self,mode):
         if not self.flask_connection: return None
-        return requests.post(f'{self.flask_connection}/set_mode', json={"mode": mode})
+        return self.http.post(f'{self.flask_connection}/set_mode', json={"mode": mode})
     # ---------------------------------------------------------------------------------------------------------------------
     def get_position0(self):
-        res = requests.get(self.flask_connection+'/get_position')
+        res = self.http.get(self.flask_connection+'/get_position')
         if res.status_code != 200:
             dct_res = {'x': 0.0, 'y': 0.0, 'z': 0.0, 'qx': 0.0, 'qy': 0.0, 'qz': 0.0, 'qw': 1.0}
         else:
@@ -188,7 +189,7 @@ class Controller_ROS2_Flask():
         return None,None
     # ---------------------------------------------------------------------------------------------------------------------
     def get_velocity0(self):
-        res = requests.get(self.flask_connection + '/get_velocity')
+        res = self.http.get(self.flask_connection + '/get_velocity')
         if res.status_code != 200:
             dct_res = {'linear_x': 0.0, 'linear_y': 0.0, 'linear_z': 0.0, 'angular_x': 0.0, 'angular_y': 0.0, 'angular_z': 0.0}
         else:

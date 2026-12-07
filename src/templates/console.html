@@ -3,7 +3,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- The operator console's page (src/utils_console.py). It draws what GET /api/console says and sends what the operator
      asks through POST /api/console/command, the entry the agent uses too; it computes no flight of its own.
-     A typed or spoken line goes to POST /api/console/chat (the agent). Voice is the browser's speech recognition
+     A typed or spoken line goes to POST /api/console/chat (the agent). The Mission panel draws GET /api/console/mission:
+     a card a line, the calls it became, a plan's steps and how each was flown (utils_console_mission.py). Voice is the browser's speech recognition
      (Chrome, Edge): the server knows no voice. The map is CesiumJS: Google's 3D tiles with a Cesium ion token
      (CESIUM_ION_TOKEN in .env, or asked once and kept in this browser), OpenStreetMap on a flat globe without one.
      Served as it is (no template engine): __TOKEN__ is the only thing replaced. -->
@@ -12,8 +13,8 @@
 <style>
   :root { --bg:#f4f5f7; --panel:#ffffff; --line:#d9dde3; --text:#1c2430; --muted:#6b7686; --button:#1c2430; --button-text:#fff;
           --stop:#f5b301; --stop-text:#1c2430; --no:#b3261e; --agent:#0b57d0; --overlay:rgba(255,255,255,.92); }
-  :root[data-theme=dark] { --bg:#11151b; --panel:#181d25; --line:#2a313c; --text:#e6eaf0; --muted:#8b96a8; --button:#e6eaf0; --button-text:#11151b;
-          --stop:#f5b301; --stop-text:#11151b; --no:#ff8a80; --agent:#8ab4f8; --overlay:rgba(24,29,37,.92); }
+  :root[data-theme=dark] { --bg:#1b1b1b; --panel:#252525; --line:#3b3b3b; --text:#e8e8e8; --muted:#9c9c9c; --button:#e8e8e8; --button-text:#1b1b1b;
+          --stop:#f5b301; --stop-text:#1b1b1b; --no:#ff8a80; --agent:#8ab4f8; --overlay:rgba(37,37,37,.92); }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body { font: 13px/1.4 system-ui, "Segoe UI", sans-serif; color: var(--text); background: var(--bg); display: flex; flex-direction: column; overflow: hidden; }
@@ -33,18 +34,21 @@
   #bar, #ask { position: absolute; background: var(--overlay); border-radius: 8px; z-index: 3; }
   #bar { bottom: 34px; left: 50%; transform: translateX(-50%); max-width: 70%; padding: 9px 14px; display: none; }
   #bar.no { color: var(--no); }
+  #placeEdit { display: none; position: absolute; background: var(--overlay); border-radius: 8px; padding: 6px 8px; z-index: 3; transform: translate(-50%, 14px); white-space: nowrap; }
+  #placeEdit.on { display: block; } #placeEdit input { width: 130px; margin-right: 4px; } #placeEdit button { padding: 3px 9px; margin-left: 2px; }
+  #cesium.grab, #cesium.grab * { cursor: grabbing; }
   #ask { top: 38%; left: 50%; transform: translate(-50%, -50%); padding: 16px; max-width: 430px; display: none; }
   #ask input { width: 100%; margin: 8px 0; }
   #side { width: 400px; flex: none; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
   #side section { padding: 9px 14px; border-bottom: 1px solid var(--line); flex: none; }
-  #status { display: grid; grid-template-columns: 58px 1fr; gap: 2px 8px; }
+  #status { display: grid; grid-template-columns: 78px 1fr; gap: 2px 8px; }
   #status span { color: var(--muted); }
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
   .row:first-child { margin-top: 0; }
-  .row label { color: var(--muted); width: 52px; }
-  .row input[type=number] { width: 62px; }
+  .row label { color: var(--muted); width: 66px; }
+  .row input[type=number] { width: 52px; }
   #talk { flex: 1; overflow-y: auto; padding: 8px 14px; min-height: 0; }
-  #talk:empty::after { content: "Type or say a line below: take off and follow the target · fly a square of 40 m, then come home and land · where is the target? · stop"; color: var(--muted); }
+  #talk:empty::after { content: attr(data-empty); color: var(--muted); }
   #talk div { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
   #talk .t { color: var(--muted); font-size: 11px; margin-right: 6px; }
   #talk .operator { font-weight: 600; }
@@ -58,23 +62,74 @@
   #mic[data-state=heard] { background: var(--no); color: #fff; border-color: var(--no); }
   #agentNote { color: var(--muted); font-size: 11.5px; padding: 0 14px 6px; flex: none; }
   .cesium-viewer-bottom { z-index: 1; }
+  #top { position: relative; } #settingsBtn { padding: 6px 8px; }
+  #settings { display: none; position: absolute; right: 12px; top: 100%; margin-top: 6px; z-index: 20; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+              padding: 12px 14px; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; box-shadow: 0 6px 24px rgba(0,0,0,.25); min-width: 330px; }
+  #settings.open { display: grid; } #settings label { color: var(--muted); } #settings select { width: 100%; }
+  /* a panel's width: its left edge is dragged, the map takes what is left */
+  #mission, #side { position: relative; }
+  .grip { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 5; touch-action: none; }
+  .grip:hover, .grip.on { background: var(--muted); opacity: .35; }
+  body.sizing { cursor: col-resize; user-select: none; } body.sizing #cesium { pointer-events: none; }
+  #mic { padding: 7px 8px; } #micLang { padding: 6px 7px; font-size: 11px; font-weight: 600; letter-spacing: .5px; }
+  /* Mission: a card a line of the operator. What did not go as asked (refused, stopped, ended short) is in --odd */
+  #mission { width: 400px; flex: none; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; --odd: #8a6d00; }
+  :root[data-theme=dark] #mission { --odd: #f5d84a; }
+  #mission.closed { display: none; }
+  #mission h2 { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); margin: 0; padding: 9px 14px; border-bottom: 1px solid var(--line); flex: none; }
+  #missionData { flex: 1; overflow-y: auto; min-height: 0; }
+  #missionData:empty::after { content: attr(data-empty); color: var(--muted); display: block; padding: 10px 14px; }
+  #missionData code { font: 11.5px/1.4 ui-monospace, Consolas, monospace; }
+  .card { border-bottom: 1px solid var(--line); }
+  .card > summary { display: grid; grid-template-columns: 40px 1fr auto; column-gap: 8px; padding: 8px 14px 2px; cursor: pointer; list-style: none; align-items: baseline; }
+  .card summary::-webkit-details-marker { display: none; }
+  .card > summary .t { color: var(--muted); font-size: 11.5px; text-align: right; font-variant-numeric: tabular-nums; }
+  .card > summary .said { font-weight: 600; overflow-wrap: anywhere; } .card > summary .said.hand { font-weight: 400; color: var(--muted); }
+  .card .outcome { grid-column: 2 / 4; padding: 0 0 6px; font-size: 12px; color: var(--muted); }
+  .card.stopped .outcome, .card.refused .outcome, .card.replaced .outcome, .card.partly .outcome, .card.ended .outcome, .card.failed .outcome, .card.not-sent .outcome { color: var(--odd); }
+  .card .body { padding: 0 14px 9px 62px; }
+  .card .words { color: var(--agent); margin: 1px 0 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .card .model { color: var(--muted); font-size: 11.5px; }
+  .card .call { margin-top: 5px; display: flex; gap: 8px; align-items: baseline; } .card .call code { font-weight: 600; overflow-wrap: anywhere; }
+  .card .why { color: var(--odd); font-size: 12px; overflow-wrap: anywhere; }
+  .card .lap { margin: 4px 0 0; font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+  .step { display: grid; grid-template-columns: 18px 1fr auto; column-gap: 6px; margin-top: 2px; align-items: baseline; font-size: 12px; }
+  .step .n { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+  .step .text { overflow-wrap: anywhere; } .step .took { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .step.waiting .text, .step.not-flown .text { color: var(--muted); }
+  .step.running .text { font-weight: 600; }
+  .step.odd .text, .step.odd .took { color: var(--odd); }
+  .step .note { grid-column: 2 / 4; color: var(--odd); font-size: 11.5px; overflow-wrap: anywhere; }
+  .chip { font-size: 11px; padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); white-space: nowrap; }
+  .chip.running { color: var(--agent); border-color: var(--agent); }
+  .chip.stopped, .chip.refused, .chip.replaced, .chip.partly, .chip.ended, .chip.failed, .chip.not-sent { color: var(--odd); border-color: var(--odd); }
 </style></head>
 <body>
 <div id="top">
   <b>Console</b><span id="clock">connecting…</span>
-  <span>view:</span>
-  <button data-view="overview" title="the whole scene from above and aside; drag turns, right drag moves, the wheel zooms, W A S D Q E fly">Overview</button>
-  <button data-view="top" title="straight down">Top</button>
-  <button data-view="chase" title="behind the drone, following it">Chase</button>
-  <button data-view="onboard" title="from the drone's camera: its place, heading, tilt and field of view">Onboard</button>
-  <button id="feedBtn" title="the experiment's own picture (OpenGL): the camera with the detection, the plan view">GL picture</button>
-  <button id="theme" title="light / dark">◐</button>
+  <button id="feedBtn" style="display:none" title="the simulator's own frame beside the map: the onboard camera with the detection of the target, and the plan view">Simulator camera</button>
+  <button id="missionBtn" title="each line of yours and what came of it: what the agent answered, the commands it became, the plan's steps and how each was flown">Mission</button>
+  <button id="settingsBtn" title="settings: the language, the map, the view"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:block"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
   <button id="stopTop" class="stop" title="hold: stops what is flown and empties the queue; no model, no question">STOP</button>
+  <button id="theme" title="light / dark">◐</button>
+  <div id="settings">
+    <label>language</label><select id="langSel" title="the language of the page and of the voice"><option value="uk-UA">Українська</option><option value="en-US">English</option></select>
+    <label>map</label><select id="mapSel" title="what the map is drawn of; the first two need a Cesium ion token">
+      <option value="buildings">Buildings: a satellite picture, buildings as volumes</option>
+      <option value="photo">Photo: Google's 3D tiles</option>
+      <option value="plain">Plain: OpenStreetMap, flat</option></select>
+    <label>view</label><select id="view" title="how the map is looked at; in every view but the onboard one: drag turns, right drag moves, the wheel zooms">
+      <option value="overview">Overview: from above and aside</option>
+      <option value="top">Top: straight down</option>
+      <option value="chase">Chase: behind the drone</option>
+      <option value="onboard">Onboard: the drone's camera</option></select>
+  </div>
 </div>
 <div id="main">
   <div id="scene">
     <div id="cesium"></div>
     <img id="feed" alt="">
+    <div id="placeEdit"><input id="placeEditName" type="text" maxlength="24" title="the place's name: Enter renames it, Esc closes"><button id="placeEditOk">Rename</button><button id="placeEditDel" title="remove this place; a flight on its way keeps its point">Remove</button></div>
     <div id="bar"></div>
     <div id="ask">
       <b>Cesium ion token</b>
@@ -83,6 +138,7 @@
       <div class="row"><button id="tokenSave" class="on">Use it</button><button id="tokenSkip">Without tiles</button></div>
     </div>
   </div>
+  <div id="mission"><h2>Mission</h2><div id="missionData"></div></div>
   <div id="side">
     <section><div id="status"></div></section>
     <section id="controls">
@@ -92,17 +148,27 @@
       <div class="row"><label>laps</label><input id="laps" type="number" min="1" value="3"><button id="lapsGo">Follow by laps</button></div>
       <div class="row"><label>figure</label><select id="circuit"></select>
         <input id="radius" type="number" min="1" title="radius, m"><span>m ×</span><input id="circuitLaps" type="number" min="1" value="1" title="laps"><button id="circuitGo">Fly</button></div>
+      <div class="row"><label>go to</label><select id="place" title="a named place"></select><button id="placeGo" title="fly to the place and hold there; Ctrl + click on the map flies to that point">Fly</button><span style="color:var(--muted)">or Ctrl + click the map</span></div>
+      <div class="row"><label>move</label><select id="direction" title="forward / back / left / right are by the drone's nose"></select><input id="moveBy" type="number" min="1" value="20" title="metres"><span>m</span><button id="moveGo">Move</button></div>
+      <div class="row"><label>place</label><input id="placeName" maxlength="24" placeholder="name" style="width:92px"><button id="placeAdd" title="then click the map: the point gets this name (a name there is already: the place moves)">Put on map</button>
+        <button id="placeDel" title="remove the place chosen in the row above">Remove</button></div>
       <div class="row"><label>speed</label><input id="speed" type="number" step="0.5" title="the drone's top speed, m/s"><button id="speedGo">Drone</button>
         <input id="targetSpeed" type="number" step="0.5" title="the target's speed, m/s"><button id="targetSpeedGo">Target</button>
-        <button data-cmd="reset_target" title="the target back at its start">Reset target</button></div>
-      <div class="row"><label>session</label><button data-cmd="end_session" title="land and end: the run's report is written">Land and end</button>
+        <button data-cmd="reset_target" title="the target back at its start, on its circuit (off the hand)">Reset target</button></div>
+      <div class="row" id="redRow"><label title="you are the red player: the target flies the course and the speed you give it until Reset target. Keys, with the pointer off the fields: A and D (or the left and right arrows) turn it while held, W and S (or the up and down arrows) make it faster and slower by 1 m/s, X stops it">red</label>
+        <button id="redLeft" title="turn left (A or the left arrow, held)">↶</button><button id="redRight" title="turn right (D or the right arrow, held)">↷</button>
+        <button id="redSlower" title="1 m/s slower (S or the down arrow)">−</button><button id="redFaster" title="1 m/s faster (W or the up arrow)">+</button>
+        <button id="redStop" title="the target stops (X)">■</button><span class="muted" id="redSays"></span></div>
+      <div class="row"><label>session</label><select id="engineSel" style="display:none" title="what flies the next session: point masses (at once; the rules and the dialogue, no flight), native (the experiment on its own controller, some seconds), PX4 (the experiment on PX4 SITL in Docker, up to a minute)"></select>
+        <button id="sessionNew" style="display:none" title="a new session on the engine chosen: the drone on the ground at home, the target at its start, an empty journal; the places are kept">New session</button>
+        <button data-cmd="end_session" title="land and end: the run's report is written">Land and end</button>
         <button id="stop" class="stop">STOP</button></div>
     </section>
     <div id="talk"></div>
     <div id="agentNote"></div>
     <div id="sayRow">
-      <button id="mic" data-state="off" title="voice">🎤</button>
-      <button id="lang" title="the language spoken: a click takes the next"></button>
+      <button id="mic" data-state="off" title="voice"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:block"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button id="micLang" title="the language of the voice and of the page: a click takes the other"></button>
       <textarea id="say" maxlength="1000" placeholder="a line for the agent: typed, or spoken (hold the space key)"></textarea>
       <button id="sayGo" class="on">Send</button>
     </div>
@@ -113,10 +179,98 @@ const G = Cesium, $ = id => document.getElementById(id);
 const KEY = "cesium-ion-token";
 const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
                set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }};
-let token = __TOKEN__ || store.get(KEY);
+// ---------------------------------------------------------------- the language: Ukrainian or English
+// One switch for the voice (what the browser's recognition listens for) and for the page's own words. What the
+// console and the agent say (the journal, a card's outcome, a refusal's reason) comes from the server as it is:
+// the console's in English, the agent's in the operator's language.
+const UK = {
+  "Console": "Консоль", "view:": "вид:", "Overview: from above and aside": "Огляд: згори і збоку", "Top: straight down": "Згори: прямо вниз",
+  "Chase: behind the drone": "Навздогін: позаду дрона", "Onboard: the drone's camera": "З борту: камера дрона",
+  "how the map is looked at; in every view but the onboard one: drag turns, right drag moves, the wheel zooms": "як дивитися на карту; у всіх видах, крім бортового: перетягування обертає, правою кнопкою зсуває, колесо наближає",
+  "Simulator camera": "Камера симулятора", "the simulator's own frame beside the map: the onboard camera with the detection of the target, and the plan view": "власний кадр симулятора поруч із картою: бортова камера з детекцією цілі та вид згори",
+  "The target is at the area's edge: turn it inwards": "Ціль на межі зони: поверніть її всередину",
+  "red": "червоні", "by hand, course": "вручну, курс", "m/s": "м/с",
+  "you are the red player: the target flies the course and the speed you give it until Reset target. Keys, with the pointer off the fields: A and D (or the left and right arrows) turn it while held, W and S (or the up and down arrows) make it faster and slower by 1 m/s, X stops it": "ви граєте за червоних: ціль летить курсом і зі швидкістю, які ви задаєте, до «Скинути ціль». Клавіші (коли курсор не в полі): A і D (або стрілки ліворуч і праворуч) повертають, поки натиснуті; W і S (або стрілки вгору і вниз) додають і забирають 1 м/с; X зупиняє",
+  "turn left (A or the left arrow, held)": "ліворуч (A або стрілка ліворуч, утримувати)", "turn right (D or the right arrow, held)": "праворуч (D або стрілка праворуч, утримувати)",
+  "1 m/s slower (S or the down arrow)": "на 1 м/с повільніше (S або стрілка вниз)", "1 m/s faster (W or the up arrow)": "на 1 м/с швидше (W або стрілка вгору)",
+  "the target stops (X)": "ціль зупиняється (X)", "the target back at its start, on its circuit (off the hand)": "ціль знову на старті, на своєму маршруті (вже не вручну)",
+  "New session": "Нова сесія", "point masses": "точкова модель", "native": "нативний", "Starting a session": "Запуск сесії",
+  " (up to a minute, the page waits)": " (до хвилини, сторінка чекає)", "Not started: ": "Не запущено: ",
+  "the session is ended: start a new one": "сесію завершено: почніть нову", "the session does not answer": "сесія не відповідає",
+  "a new session on the engine chosen: the drone on the ground at home, the target at its start, an empty journal; the places are kept": "нова сесія на вибраному рушії: дрон на землі вдома, ціль на старті, порожній журнал; місця зберігаються",
+  "what flies the next session: point masses (at once; the rules and the dialogue, no flight), native (the experiment on its own controller, some seconds), PX4 (the experiment on PX4 SITL in Docker, up to a minute)": "що літає в наступній сесії: точкова модель (одразу; правила й діалог, без польоту), нативний (експеримент на власному контролері, кілька секунд), PX4 (експеримент на PX4 SITL у Docker, до хвилини)", "the simulated flight from its start: the drone on the ground at home, the target at its start, an empty journal; the places are kept": "симульований політ спочатку: дрон на землі вдома, ціль на старті, порожній журнал; місця зберігаються",
+  "the language of the voice and of the page: a click takes the other": "мова голосу і сторінки: клік перемикає на іншу",
+  "the language of the page and of the voice": "мова сторінки і голосу", "Rename": "Перейменувати", "m east": "м на схід", "m north": "м на північ",
+  "the place's name: Enter renames it, Esc closes": "назва місця: Enter перейменовує, Esc закриває",
+  "remove this place; a flight on its way keeps its point": "видалити це місце; політ, що вже триває, зберігає свою точку", "language": "мова", "map": "карта", "view": "вид",
+  "settings: the language, the map, the view": "налаштування: мова, карта, вид",
+  "what the map is drawn of; the first two need a Cesium ion token": "з чого малюється карта; для перших двох потрібен токен Cesium ion",
+  "Buildings: a satellite picture, buildings as volumes": "Будівлі: супутниковий знімок, будівлі об'ємами", "Photo: Google's 3D tiles": "Фото: 3D-тайли Google",
+  "Plain: OpenStreetMap, flat": "Проста: OpenStreetMap, пласка",
+  "drag: this panel's width · double click: the width it had": "тягніть: ширина панелі · подвійний клік: початкова ширина",
+  "This map needs a Cesium ion token: the map is OpenStreetMap": "Для цієї карти потрібен токен Cesium ion: карта — OpenStreetMap",
+  "Mission": "Місія", "each line of yours and what came of it: what the agent answered, the commands it became, the plan's steps and how each was flown": "кожна ваша фраза і що з неї вийшло: що відповів агент, якими командами вона стала, кроки плану і як пройшов кожен",
+  "light / dark": "світла / темна", "STOP": "СТОП", "hold: stops what is flown and empties the queue; no model, no question": "зависнути: зупиняє політ і очищає чергу; без моделі, без запитань",
+  "Cesium ion token": "Токен Cesium ion", "token": "токен", "Use it": "Використати", "Without tiles": "Без тайлів",
+  "The 3D tiles (Google Photorealistic) need one. It stays in this browser. Without it the map is OpenStreetMap on a flat globe.": "Він потрібен для 3D-тайлів (Google Photorealistic). Зберігається в цьому браузері. Без нього карта — OpenStreetMap на пласкому глобусі.",
+  "flight": "політ", "Take off": "Зліт", "Follow": "Слідувати", "Home": "Додому", "Land": "Посадка",
+  "laps": "кола", "Follow by laps": "Слідувати колами", "figure": "фігура", "radius, m": "радіус, м", "m ×": "м ×", "Fly": "Летіти",
+  "go to": "куди", "a named place": "іменоване місце", "or Ctrl + click the map": "або Ctrl + клік по карті",
+  "fly to the place and hold there; Ctrl + click on the map flies to that point": "летіти до місця і зависнути там; Ctrl + клік по карті — політ у цю точку",
+  "move": "зсув", "forward / back / left / right are by the drone's nose": "вперед / назад / ліворуч / праворуч — відносно носа дрона", "metres": "метри", "m": "м", "Move": "Зсунути",
+  "place": "місце", "name": "назва", "Put on map": "На карту", "Remove": "Видалити",
+  "then click the map: the point gets this name (a name there is already: the place moves)": "потім клікніть по карті: точка отримає цю назву (якщо така назва вже є — місце переїде)",
+  "remove the place chosen in the row above": "видалити місце, вибране в рядку вище",
+  "speed": "швидкість", "the drone's top speed, m/s": "максимальна швидкість дрона, м/с", "Drone": "Дрон", "the target's speed, m/s": "швидкість цілі, м/с",
+  "Target": "Ціль", "Reset target": "Скинути ціль", "the target back at its start": "повернути ціль на початок",
+  "session": "сесія", "Land and end": "Сісти й завершити", "land and end: the run's report is written": "посадка і завершення: буде записано звіт прогону",
+  "a line for the agent: typed, or spoken (hold the space key)": "фраза для агента: надрукуйте або скажіть (утримуйте пробіл)", "Send": "Надіслати",
+  "forward": "вперед", "back": "назад", "left": "ліворуч", "right": "праворуч", "north": "північ", "south": "південь", "east": "схід", "west": "захід", "up": "вгору", "down": "вниз",
+  "Refused: ": "Відмова: ", "Type the place's name first": "Спочатку введіть назву місця", "Click the map: the point is named ": "Клікніть по карті: точка отримає назву ",
+  "voice: hold the space key and speak, let go: the phrase is sent; or click, speak, click again; Esc drops it · ": "голос: утримуйте пробіл і говоріть, відпустіть — фразу надіслано; або клік, фраза, ще клік; Esc скасовує · ",
+  "off": "вимкнено", "speech is heard": "чути мову", "waiting for sound": "очікування звуку", "The phrase is dropped: nothing was sent": "Фразу скасовано: нічого не надіслано",
+  "this browser has no speech recognition (Chrome and Edge have)": "у цьому браузері немає розпізнавання мови (є в Chrome та Edge)",
+  "a microphone needs http://localhost or https, not this address": "мікрофону потрібен http://localhost або https, а не ця адреса",
+  "Mic: open the page as http://localhost:8509/console": "Мікрофон: відкрийте сторінку як http://localhost:8509/console", "Mic: ": "Мікрофон: ",
+  "the browser does not let this page use the microphone (the lock icon in the address bar)": "браузер не дозволяє цій сторінці мікрофон (значок замка в адресному рядку)",
+  "no microphone is found": "мікрофон не знайдено", "the browser's speech service cannot be reached (it needs the internet)": "сервіс розпізнавання браузера недоступний (потрібен інтернет)",
+  "this language is not supported by the browser": "браузер не підтримує цю мову",
+  " · ending": " · завершення", "no connection: ": "немає зв'язку: ", "agent off: ": "агент вимкнено: ", " · the buttons work": " · кнопки працюють",
+  "the agent is answering…": "агент відповідає…", "agent ready · ": "агент готовий · ",
+  "No ground under that point of the screen": "Під цією точкою екрана немає землі",
+  "The 3D tiles did not load (the token?): the map is OpenStreetMap": "3D-тайли не завантажилися (токен?): карта — OpenStreetMap",
+  "This run serves no GL picture": "У цьому прогоні немає GL-картинки",
+  "doing": "зараз", "drone": "дрон", "target": "ціль", "follow": "слідування", "then": "потім", "no position yet": "позиції ще немає", "none": "немає",
+  "in the camera's view": "у полі зору камери", "not in view": "не в полі зору", "held": "утримано", "too close": "надто близько", "lost": "втрачено",
+  "on the ground": "на землі", "holding": "зависання", "flying its mission": "летить свою місію", "taking off": "зліт", "following the target": "слідування за ціллю",
+  "following the target, by laps": "слідування за ціллю, колами", "flying a figure": "політ фігурою", "flying to a point": "політ у точку", "moving": "зсув",
+  "flying a plan": "політ за планом", "returning home": "повернення додому", "landing": "посадка", "landing to end the session": "посадка для завершення сесії",
+  "running": "виконується", "done": "виконано", "answered": "відповідь", "answering": "відповідає", "stopped": "зупинено", "refused": "відмовлено", "replaced": "замінено",
+  "ended": "перервано", "failed": "збій", "partly": "частково", "not sent": "не надіслано", "waiting": "очікує", "not flown": "не виконано",
+  "by the controls": "з панелі керування", "from a terminal": "з термінала", "the console itself": "сама консоль",
+  "Type or say a line below: fly to A, then find the target and follow it, then come home and land · fly round B at 30 m · where is the target? · stop": "Надрукуйте або скажіть фразу нижче: лети в точку A, потім знайди ціль і слідуй за нею, потім додому і сідай · облети B на 30 м · де ціль? · стоп",
+  "Nothing yet. Say or type a line: it appears here with the commands it became and how each step was flown": "Поки порожньо. Скажіть або надрукуйте фразу: вона з'явиться тут разом із командами, якими стала, і тим, як пройшов кожен крок",
+};
+const langs = ["uk-UA", "en-US"];
+let lang = langs.includes(store.get("console-lang")) ? store.get("console-lang") : langs[0];
+const uk = () => lang === "uk-UA", tr = s => uk() && UK[s] || s;
+function pageWords() {            // the page's fixed words (texts, hints, placeholders) in the language chosen
+  document.querySelectorAll("#top *, #controls *, #sayRow *, #ask *, #placeEdit *, #mission > h2, .grip").forEach(el => {
+    if (el.id === "clock" || el.closest("#langSel") && el.tagName === "OPTION" || el.id === "mic") return;
+    if (!el.children.length && el.textContent.trim() && el.tagName !== "TEXTAREA") { el.dataset.en ??= el.textContent; el.textContent = tr(el.dataset.en); }
+    if (el.title) { el.dataset.enTitle ??= el.title; el.title = tr(el.dataset.enTitle); }
+    if (el.placeholder) { el.dataset.enHolder ??= el.placeholder; el.placeholder = tr(el.dataset.enHolder); }
+  });
+  $("talk").dataset.empty = tr("Type or say a line below: fly to A, then find the target and follow it, then come home and land · fly round B at 30 m · where is the target? · stop");
+  $("missionData").dataset.empty = tr("Nothing yet. Say or type a line: it appears here with the commands it became and how each step was flown");
+  $("langSel").value = lang; $("micLang").textContent = lang === "uk-UA" ? "UA" : "EN";
+  document.documentElement.lang = lang.slice(0, 2);
+}
+let token = __TOKEN__ || store.get(KEY), starting = false;
 let SETUP = null, viewer = null, state = null, journalSize = 0, ground = 0, view = "overview";
 const M_LAT = 111320.0; let M_LON = M_LAT;
 const now = {drone: null, target: null}, trail = {drone: [], target: []};      // positions as drawn (Cartesian3)
+const TAIL_S = 20;                // a trail is the last seconds of the flight, not the whole of it: the map stays readable
 
 function theme(value) { document.documentElement.dataset.theme = value; store.set("console-theme", value); }
 theme(store.get("console-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
@@ -137,10 +291,51 @@ function bar(text, kind) {
 const E = p => G.Cartesian3.fromDegrees(SETUP.anchor.lon + p[0] / M_LON, SETUP.anchor.lat + p[1] / M_LAT, ground + (p[2] || 0));
 
 // ---------------------------------------------------------------- commands
+// The target by hand (the red player): the left and right arrows turn its course while held, the up and down arrows
+// add and take 1 m/s, X stops it. It flies on with the keys let go; Reset target puts it back on its circuit.
+const TURN_HELD = 2.5;      // deg ten times a second while held: a full circle in 14 s (at 3 m/s 7 m wide, at 10 m/s 23 m)
+const held = {}, TURN = {KeyA: -6, KeyD: 6, ArrowLeft: -6, ArrowRight: 6},
+      FASTER = {KeyW: 1, KeyS: -1, ArrowUp: 1, ArrowDown: -1, Numpad8: 1, Numpad2: -1}, HALT = ["KeyX", "Numpad5"];
+async function steer(params) {
+  if (!state || !state.target) return;
+  try {
+    const got = await api("/api/console/command", {name: "target", params, author: "operator"});
+    if (got.state === "refused") bar(tr("Refused: ") + got.text, "no");
+    else {
+      state.target.by_hand = true; poll();
+      const t = state.target, far = Math.hypot(t.x, t.y), rad = (t.course ?? 0) * Math.PI / 180;
+      if (far > SETUP.limits.area_radius_m - 2 && (Math.sin(rad) * t.x + Math.cos(rad) * t.y) > 0 && t.speed > 0)
+        bar(tr("The target is at the area's edge: turn it inwards"));
+    }
+  } catch (e) { bar(String(e.message || e), "no"); }
+}
+let heldTicks = 0;
+setInterval(() => {                                    // while held: a turn ten times a second, 1 m/s three times a second
+  let turn = 0, faster = 0;
+  for (const code in TURN) if (held[code]) turn += Math.sign(TURN[code]) * TURN_HELD;
+  heldTicks = (heldTicks + 1) % 3;
+  if (!heldTicks) for (const code in FASTER) if (held[code]) faster += FASTER[code];
+  if (turn || faster) steer(Object.assign({}, turn ? {turn} : {}, faster ? {faster} : {}));
+}, 100);
+document.addEventListener("keydown", e => {
+  if (["TEXTAREA", "INPUT", "SELECT"].includes(e.target.tagName) || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.code in TURN) { e.preventDefault(); if (!e.repeat) steer({turn: TURN[e.code]}); held[e.code] = true; }      // a tap is one step
+  else if (e.code in FASTER) { e.preventDefault(); if (!e.repeat) { steer({faster: FASTER[e.code]}); held[e.code] = true; heldTicks = 0; } }
+  else if (HALT.includes(e.code)) { e.preventDefault(); steer({speed: 0, side: 0}); }
+});
+document.addEventListener("keyup", e => { delete held[e.code]; });
+window.addEventListener("blur", () => { for (const code in held) delete held[code]; });
+for (const [id, code] of [["redLeft", "ArrowLeft"], ["redRight", "ArrowRight"]]) {      // a button held is the key held
+  $(id).onpointerdown = () => { held[code] = true; };
+  $(id).onpointerup = $(id).onpointerleave = $(id).onpointercancel = () => { delete held[code]; $(id).blur(); };
+}
+$("redSlower").onclick = () => { $("redSlower").blur(); steer({faster: -1}); };
+$("redFaster").onclick = () => { $("redFaster").blur(); steer({faster: 1}); };
+$("redStop").onclick = () => { $("redStop").blur(); steer({speed: 0, side: 0}); };
 async function send(name, params) {
   try {
     const got = await api("/api/console/command", {name, params: params || {}, author: "operator"});
-    if (got.state === "refused") bar("Refused: " + got.text, "no");
+    if (got.state === "refused") bar(tr("Refused: ") + got.text, "no");
   } catch (e) { bar(String(e.message || e), "no"); }
   poll();
 }
@@ -150,6 +345,15 @@ $("stop").onclick = $("stopTop").onclick = e => { e.target.blur(); send("hold");
 $("lapsGo").onclick = () => send("run_laps", {laps: num("laps")});
 $("circuitGo").onclick = () => send("fly_circuit", {name: $("circuit").value, radius: num("radius"), laps: num("circuitLaps")});
 $("speedGo").onclick = () => send("set_speed", {speed: num("speed")});
+$("placeGo").onclick = () => send("go_to", {place: $("place").value});
+$("moveGo").onclick = () => send("move", {direction: $("direction").value, distance: num("moveBy")});
+$("placeDel").onclick = () => send("remove_place", {name: $("place").value});
+let naming = null;                // the name the next click on the map gives to its point
+$("placeAdd").onclick = () => {
+  const name = $("placeName").value.trim();
+  if (!name) return bar(tr("Type the place's name first"), "no");
+  naming = name; $("placeAdd").classList.add("on"); bar(tr("Click the map: the point is named ") + name);
+};
 $("targetSpeedGo").onclick = () => send("set_target_speed", {speed: num("targetSpeed")});
 
 // ---------------------------------------------------------------- the chat line and voice
@@ -167,19 +371,43 @@ $("say").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey
 // phrase at once. The space key is a radio's button: held while speaking, let go and the phrase goes (a tap leaves the
 // microphone on, the next tap sends). Esc drops the phrase.
 let ear = null, hearing = false, heard = "", closing = null, micFault = "";
-const langs = ["ru-RU", "en-US", "uk-UA"];
-let lang = store.get("console-lang") || langs[0];
-function langShow() { $("lang").textContent = lang.slice(0, 2); }
-$("lang").onclick = () => { lang = langs[(langs.indexOf(lang) + 1) % langs.length]; store.set("console-lang", lang); langShow();
+$("langSel").onchange = () => { lang = $("langSel").value; store.set("console-lang", lang);
+  pageWords(); missionKey = ""; missionPoll(); poll(); if (!hearing) micSays("off", "off");
   if (ear) { try { ear.abort(); } catch (e) {} } };
-langShow();
+$("micLang").onclick = () => { $("micLang").blur(); $("langSel").value = lang === "uk-UA" ? "en-US" : "uk-UA"; $("langSel").onchange(); };
+// the settings: a popover under its button, closed by a click elsewhere or Esc
+$("settingsBtn").onclick = e => { $("settingsBtn").blur(); $("settings").classList.toggle("open"); $("settingsBtn").classList.toggle("on", $("settings").classList.contains("open")); };
+const settingsClose = () => { $("settings").classList.remove("open"); $("settingsBtn").classList.remove("on"); };
+document.addEventListener("pointerdown", e => { if (!e.target.closest("#settings, #settingsBtn")) settingsClose(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") settingsClose(); });
+// the panels' widths: each one's left edge is dragged, the map takes what is left; kept in this browser
+const WIDTHS = {mission: 400, side: 400}, widths = {...WIDTHS};
+try { const kept = JSON.parse(store.get("console-widths") || "{}");
+  for (const id in WIDTHS) if (kept[id] >= 260 && kept[id] <= 1400) widths[id] = kept[id]; } catch (e) {}
+function widthsShow() { for (const id in WIDTHS) $(id).style.width = widths[id] + "px"; if (viewer) viewer.resize(); }
+for (const id in WIDTHS) {
+  const grip = document.createElement("div"), panelBox = $(id);
+  grip.className = "grip"; grip.title = "drag: this panel's width · double click: the width it had";
+  panelBox.prepend(grip);
+  grip.onpointerdown = e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); grip.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, w0 = panelBox.getBoundingClientRect().width, most = w0 + $("scene").getBoundingClientRect().width - 220;      // the map keeps 220 px
+    grip.classList.add("on"); document.body.classList.add("sizing");
+    grip.onpointermove = m => { widths[id] = Math.round(Math.max(260, Math.min(Math.max(most, 260), w0 + x0 - m.clientX))); widthsShow(); };
+    grip.onpointerup = grip.onpointercancel = () => { grip.onpointermove = null; grip.classList.remove("on"); document.body.classList.remove("sizing"); store.set("console-widths", JSON.stringify(widths)); };
+  };
+  grip.ondblclick = () => { widths[id] = WIDTHS[id]; widthsShow(); store.set("console-widths", JSON.stringify(widths)); };
+}
+widthsShow();
+pageWords();
 function sayFit() {
   const box = $("say");
   $("sayRow").classList.toggle("hearing", hearing);
   box.style.height = "";
   if (hearing) box.style.height = Math.min(box.scrollHeight + 2, 220) + "px";
 }
-function micSays(stateName, text) { $("mic").dataset.state = stateName; $("mic").title = "voice: hold the space key and speak, let go: the phrase is sent; or click, speak, click again; Esc drops it · " + text; }
+function micSays(stateName, text) { $("mic").dataset.state = stateName; $("mic").title = tr("voice: hold the space key and speak, let go: the phrase is sent; or click, speak, click again; Esc drops it · ") + tr(text); }
 function micClose() {            // the last words are waited for (the browser gives them when it stops), then the line goes
   hearing = false;
   const done = () => { if (!closing) return; clearTimeout(closing); closing = null; if ($("say").value.trim()) say(); else sayFit(); listen(); };
@@ -189,15 +417,15 @@ function micClose() {            // the last words are waited for (the browser g
 function micDrop() {
   if (closing) { clearTimeout(closing); closing = null; }
   hearing = false; heard = ""; $("say").value = ""; sayFit(); listen();
-  bar("The phrase is dropped: nothing was sent");
+  bar(tr("The phrase is dropped: nothing was sent"));
 }
 function listen() {
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Speech) { $("mic").disabled = true; $("mic").title = "this browser has no speech recognition (Chrome and Edge have)"; return; }
+  if (!Speech) { $("mic").disabled = true; $("mic").title = tr("this browser has no speech recognition (Chrome and Edge have)"); return; }
   sayFit();
   if (!hearing) { if (ear) { const old = ear; ear = null; try { old.abort(); } catch (e) {} } micSays("off", "off"); return; }
   if (ear) return;
-  if (!window.isSecureContext) { hearing = false; sayFit(); micSays("off", "a microphone needs http://localhost or https, not this address"); bar("Mic: open the page as http://localhost:8509/console", "no"); return; }
+  if (!window.isSecureContext) { hearing = false; sayFit(); micSays("off", "a microphone needs http://localhost or https, not this address"); bar(tr("Mic: open the page as http://localhost:8509/console"), "no"); return; }
   ear = new Speech();
   ear.lang = lang; ear.continuous = true; ear.interimResults = true;
   ear.onresult = e => {
@@ -214,7 +442,7 @@ function listen() {
       "audio-capture": "no microphone is found", "network": "the browser's speech service cannot be reached (it needs the internet)",
       "language-not-supported": "this language is not supported by the browser"}[e.error] || e.error;
     if (e.error !== "network") hearing = false;
-    bar("Mic: " + micFault, "no");
+    bar(tr("Mic: ") + tr(micFault), "no");
   };
   ear.onend = () => { ear = null; if (closing) return micClose.done(); if (hearing) setTimeout(listen, micFault ? 3000 : 200); else listen(); };
   try { micFault = ""; ear.start(); } catch (e) { ear = null; micSays("off", String(e.message || e)); }
@@ -239,19 +467,33 @@ document.addEventListener("keyup", e => {
 });
 
 // ---------------------------------------------------------------- the state: the panel
-function row(name, text) { return `<span>${name}</span><div>${text}</div>`; }
+function row(name, text) { return `<span>${tr(name)}</span><div>${text}</div>`; }
 const esc = s => String(s).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
 function panel() {
   const s = state, d = s.drone, t = s.target, p = s.follow;
-  $("clock").textContent = `${s.run} · ${s.seconds.toFixed(0)} s` + (s.ending ? " · ending" : "");
-  let html = row("doing", esc(s.doing) + (s.flying ? ` · <code>${esc(s.flying.command)}</code>` : "") +
-                 (s.waiting.length ? ` · then ${s.waiting.map(w => esc(w.command)).join(", then ")}` : ""));
-  html += row("drone", d ? `${d.x} east, ${d.y} north, ${d.height} m up · heading ${d.heading ?? "?"}° · ${d.speed ?? "?"} of ${d.speed_max} m/s` : "no position yet");
-  html += row("target", t ? `${t.metres ?? "?"} m away, bearing ${t.bearing ?? "?"}° · ${t.speed ?? "?"} m/s · ${t.in_camera_view ? "in the camera's view" : "not in view"}` : "none");
-  if (p && (p.mode || p.held || p.too_close || p.lost)) html += row("follow", [p.mode, p.lap ? "lap " + p.lap : "", p.distance_m ? "at " + p.distance_m + " m" : "", p.held ? "held" : "", p.too_close ? "too close" : "", p.lost ? "lost" : ""].filter(Boolean).map(esc).join(" · "));
+  $("clock").textContent = `${s.run} · ${s.seconds.toFixed(0)} s` + (SETUP.engine ? ` · ${tr(SETUP.engine)}` : "") + (s.ending ? tr(" · ending") : "");
+  let html = row("doing", esc(tr(s.doing)) + (s.flying ? ` · <code>${esc(s.flying.command)}</code>` : "") +
+                 (s.waiting.length ? ` · ${tr("then")} ${s.waiting.map(w => esc(w.command)).join(`, ${tr("then")} `)}` : ""));
+  const q = v => v ?? "?";
+  html += row("drone", !d ? tr("no position yet") : uk()
+    ? `${d.x} схід, ${d.y} північ, висота ${d.height} м · курс ${q(d.heading)}° · ${q(d.speed)} з ${d.speed_max} м/с`
+    : `${d.x} east, ${d.y} north, ${d.height} m up · heading ${q(d.heading)}° · ${q(d.speed)} of ${d.speed_max} m/s`);
+  html += row("target", !t ? tr("none") : (uk() ? `${q(t.metres)} м, пеленг ${q(t.bearing)}° · ${q(t.speed)} м/с · ` : `${q(t.metres)} m away, bearing ${q(t.bearing)}° · ${q(t.speed)} m/s · `) +
+    tr(t.in_camera_view ? "in the camera's view" : "not in view") + (t.by_hand ? ` · ${tr("by hand, course")} ${t.course}°` : ""));
+  $("redSays").textContent = t && t.by_hand ? `${t.course}° · ${t.speed} ${tr("m/s")}` : "";
+  if (p && (p.mode || p.held || p.too_close || p.lost)) html += row("follow", [p.mode, p.lap ? (uk() ? "коло " : "lap ") + p.lap : "",
+    p.distance_m ? (uk() ? `на ${p.distance_m} м` : `at ${p.distance_m} m`) : "", p.held ? tr("held") : "", p.too_close ? tr("too close") : "", p.lost ? tr("lost") : ""].filter(Boolean).map(esc).join(" · "));
   $("status").innerHTML = html;
   const live = s.run === "console";
-  document.querySelectorAll("#controls [data-cmd], #lapsGo, #circuitGo").forEach(b => {
+  const names = s.places.map(p => p.name).join("\n");
+  if (names !== panel.places) {                         // the places changed: the list and the map's markers
+    panel.places = names;
+    const chosen = $("place").value;
+    $("place").replaceChildren(...s.places.map(p => new Option(p.name, p.name)));
+    if (s.places.some(p => p.name === chosen)) $("place").value = chosen;
+  }
+  places(s.places);
+  document.querySelectorAll("#controls [data-cmd], #lapsGo, #circuitGo, #placeGo, #moveGo").forEach(b => {
     b.disabled = !live && !["reset_target"].includes(b.dataset.cmd);
   });
   for (const [id, value] of [["speed", d && d.speed_max], ["targetSpeed", t && t.speed]])
@@ -264,36 +506,97 @@ function talk(lines) {
     if (j.kind === "model") continue;                  // the model calls' seconds: in the run's journal, not in the chat
     const el = document.createElement("div");
     el.className = (j.kind === "chat" ? j.who : j.kind) + (j.state === "failed" ? " failed" : "");
-    el.innerHTML = `<span class="t">${j.t.toFixed(0)} s</span>` + esc(j.kind === "chat" && j.who === "operator" ? "› " + j.text : j.text);
+    const words = j.kind !== "chat" && j.text.length > 150 ? j.text.slice(0, 120).replace(/\s+\S*$/, "") + " … (the steps: in Mission)" : j.text;
+    el.innerHTML = `<span class="t">${j.t.toFixed(0)} s</span>` + esc(j.kind === "chat" && j.who === "operator" ? "› " + words : words);
     box.appendChild(el);
   }
   if (stick) box.scrollTop = box.scrollHeight;
 }
 function agentNote(a) {
   const off = !a || a.status === "off";
-  $("agentNote").textContent = off ? "agent off: " + (a ? a.why : "") + " · the buttons work" : a.status === "thinking" ? "the agent is answering…" : "agent ready · " + a.model;
+  $("agentNote").textContent = off ? tr("agent off: ") + (a ? a.why : "") + tr(" · the buttons work") : a.status === "thinking" ? tr("the agent is answering…") : tr("agent ready · ") + a.model;
   $("sayGo").disabled = off || a.status === "thinking";
 }
+// ---------------------------------------------------------------- Mission: GET /api/console/mission, a card a line
+// The server builds the cards (utils_console_mission.py); the page only draws them. A card: the line, what the agent
+// answered, the calls of the catalog it became, a row a step. What did not go as asked is opened and says why.
+let missionKey = "", missionOn = store.get("console-mission") !== "off";
+const missionOpen = {};           // what the reader opened or closed by hand, by its key
+function missionShow() { $("mission").classList.toggle("closed", !missionOn); $("missionBtn").classList.toggle("on", missionOn); if (viewer) viewer.resize(); }
+$("missionBtn").onclick = () => { $("missionBtn").blur(); missionOn = !missionOn; store.set("console-mission", missionOn ? "on" : "off"); missionShow(); missionPoll(); };
+const cls = state => String(state).replace(/ /g, "-");
+function missionPoll() { if (missionOn) return missionDraw().catch(() => {}); }
+async function missionDraw() {
+  const r = await api("/api/console/mission"), key = lang + JSON.stringify(r.cards);
+  if (key === missionKey) return;
+  missionKey = key;
+  const box = $("missionData"), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60, at = box.scrollTop;
+  const secs = v => v == null ? "" : v.toFixed(v < 10 ? 1 : 0) + (uk() ? " с" : " s");
+  const stepRow = q => `<div class="step ${cls(q.state)}${q.odd ? " odd" : ""}"><span class="n">${q.n ?? ""}</span><span class="text">${q.n ? `<code>${esc(q.fn)}</code>` : ""}${q.n && q.text ? " · " : ""}${esc(q.text || "")}</span>` +
+    `<span class="took">${q.state === "done" ? secs(q.took) : esc(tr(q.state))}</span>${q.note ? `<span class="note">${esc(q.note)}</span>` : ""}</div>`;
+  box.replaceChildren(...r.cards.map((c, n) => {
+    const d = document.createElement("details");
+    d.className = "card " + cls(c.state);
+    d.open = c.key in missionOpen ? missionOpen[c.key] : n >= r.cards.length - 2 || !["done", "answered"].includes(c.state);
+    let body = "";
+    if (c.answer) {
+      if (c.answer.words.length) body += `<div class="words">${esc(c.answer.words.join("\n"))}</div>`;
+      if (c.answer.model_calls) body += `<div class="model">` + (uk() ? `агент: викликів моделі — ${c.answer.model_calls}, ${secs(c.answer.model_seconds)}` + (c.reads ? ` · читав стан ${c.reads}×` : "")
+        : `the agent: ${c.answer.model_calls} model call${c.answer.model_calls > 1 ? "s" : ""}, ${secs(c.answer.model_seconds)}` + (c.reads ? ` · read the state ${c.reads}×` : "")) + `</div>`;
+    }
+    for (const k of c.calls) {
+      body += `<div class="call"><code>${esc(k.fn)}</code><span class="chip ${cls(k.state)}" style="margin-left:auto">${esc(tr(k.state))}</span></div>`;
+      if (k.why) body += `<div class="why">${esc(k.why)}</div>`;
+      let lap = null;
+      for (const q of k.steps) {
+        if (q.lap && q.lap[0] !== lap) { lap = q.lap[0]; body += `<div class="lap">${uk() ? `коло ${q.lap[0]} з ${q.lap[1]}` : `lap ${q.lap[0]} of ${q.lap[1]}`}</div>`; }
+        if (!q.lap) lap = null;
+        if (q.n || q.text || q.note) body += stepRow(q);      // a command of one flight: only what the rules computed or what went wrong
+      }
+    }
+    d.innerHTML = `<summary><span class="t">${c.t.toFixed(0)} s</span><span class="said${c.said ? "" : " hand"}">${esc(c.said || tr(c.title))}</span>` +
+      `<span class="chip ${cls(c.state)}">${esc(tr(c.state))}</span><span class="outcome">${esc(c.outcome)}</span></summary><div class="body">${body}</div>`;
+    d.querySelector("summary").onclick = () => { missionOpen[c.key] = !d.open; };
+    return d;
+  }));
+  box.scrollTop = atEnd ? box.scrollHeight : at;
+}
+
 let polling = false;
+// The target's velocity as the map draws it: steered by hand, the course and the speed it is given; on its circuit,
+// read off where it was a second ago.
+const way = {seen: [], course: 0, speed: 0};
+function targetWay(t) {
+  if (!t) { way.speed = 0; way.seen.length = 0; return; }
+  const at = performance.now() / 1000;
+  way.seen.push([at, t.x, t.y]);
+  while (way.seen.length > 2 && at - way.seen[0][0] > 1.2) way.seen.shift();
+  if (t.by_hand) { way.course = t.course; way.speed = t.speed; return; }
+  const [t0, x0, y0] = way.seen[0], seconds = at - t0, east = t.x - x0, north = t.y - y0;
+  if (seconds < 0.3) return;
+  way.speed = Math.hypot(east, north) / seconds;
+  if (way.speed > 0.2) way.course = (Math.atan2(east, north) * 180 / Math.PI + 360) % 360;
+}
 async function poll() {
   if (polling) return; polling = true;
   try {
     const got = await api("/api/console?since=" + journalSize);
     state = got.state;
-    if (got.journal_size < journalSize) $("talk").innerHTML = "";      // another run began
+    targetWay(state.target);
+    if (got.journal_size < journalSize) { $("talk").innerHTML = ""; missionKey = ""; }      // another run began
     talk(got.journal); journalSize = got.journal_size;
     panel(); agentNote(got.agent);
     for (const who of ["drone", "target"]) {
       const o = state[who];
       now[who] = o ? {goal: E([o.x, o.y, o.height]), heading: o.heading} : null;
     }
-  } catch (e) { $("clock").textContent = "no connection: " + (e.message || e); }
+  } catch (e) { if (!starting) $("clock").textContent = tr("no connection: ") + tr(e.message || e); }
   polling = false;
 }
 
 // ---------------------------------------------------------------- the map
 // navigation: left drag turns round a pivot, right drag (or shift) moves the pivot over the ground, the wheel zooms,
-// W A S D / Q E fly; all damped. Chase keeps the pivot on the drone and the view behind it.
+// all damped (the keys are the target's: W A S D). Chase keeps the pivot on the drone and the view behind it.
 const nav = {
   goal: null, cur: null, keys: {}, last: performance.now(), follow: false,
   state(pivot, heading, pitch, range) { return {pivot: G.Cartesian3.clone(pivot), heading, pitch, range}; },
@@ -325,17 +628,20 @@ const nav = {
     el.addEventListener("wheel", e => { e.preventDefault(); if (this.goal) this.goal.range = Math.max(3, Math.min(8000, this.goal.range * Math.exp(e.deltaY * 0.0012))); }, {passive: false});
     document.addEventListener("keydown", e => { if (!["TEXTAREA", "INPUT", "SELECT"].includes(e.target.tagName)) { this.keys[e.code] = true; this.keys.Shift = e.shiftKey; } });
     document.addEventListener("keyup", e => { this.keys[e.code] = false; this.keys.Shift = e.shiftKey; });
+    // a click that was no drag: Ctrl flies the drone to that point; after "Put on map" it names the point
+    let down = null;
+    el.addEventListener("pointerdown", e => { down = {x: e.clientX, y: e.clientY}; });
+    el.addEventListener("click", e => {
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4 || !(naming || e.ctrlKey)) return;
+      const p = pick(e);
+      if (!p) return bar(tr("No ground under that point of the screen"), "no");
+      if (naming) { send("add_place", {name: naming, ...p}); naming = null; $("placeAdd").classList.remove("on"); $("placeName").value = ""; bar(""); }
+      else send("go_to", p);
+    });
     viewer.scene.preRender.addEventListener(() => frame());
   },
   tick(dt) {
     if (!this.goal) return;
-    const k = this.keys, h = this.goal.heading, f = (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0),
-          s = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0), u = (k.KeyE ? 1 : 0) - (k.KeyQ ? 1 : 0);
-    if (f || s || u) {
-      const v = 30 * (k.Shift ? 4 : 1) * dt;
-      this.offset(new G.Cartesian3(v * (f * Math.sin(h) + s * Math.cos(h)), v * (f * Math.cos(h) - s * Math.sin(h)), v * u));
-      if (f || s) this.follow = false;
-    }
     if (this.follow && now.drone && now.drone.pos) this.goal.pivot = G.Cartesian3.clone(now.drone.pos);
     const a = 1 - Math.pow(0.002, dt), c = this.cur, g = this.goal;
     c.pivot = G.Cartesian3.lerp(c.pivot, g.pivot, this.follow ? 1 : a, new G.Cartesian3());
@@ -345,14 +651,116 @@ const nav = {
   },
 };
 const rad = G.Math.toRadians;
+// a point of the screen -> metres east and north of the start point (the tiles' surface, else the globe's)
+function pick(e) {
+  const box = viewer.scene.canvas.getBoundingClientRect(), at = new G.Cartesian2(e.clientX - box.left, e.clientY - box.top);
+  let c = null;
+  if (!viewer.scene.globe.show && viewer.scene.pickPositionSupported) c = viewer.scene.pickPosition(at);
+  if (!c && viewer.scene.globe.show) { const ray = viewer.camera.getPickRay(at); c = ray && viewer.scene.globe.pick(ray, viewer.scene); }      // the terrain
+  if (!c) c = viewer.camera.pickEllipsoid(at, viewer.scene.globe.ellipsoid);
+  if (!c) return null;
+  const g = G.Cartographic.fromCartesian(c);
+  return {east: Math.round((G.Math.toDegrees(g.longitude) - SETUP.anchor.lon) * M_LON * 10) / 10,
+          north: Math.round((G.Math.toDegrees(g.latitude) - SETUP.anchor.lat) * M_LAT * 10) / 10};
+}
+// the named places: a marker each, redrawn when the list changes
+// A marker is dragged to move its place and clicked to open its name and Remove: catalog commands all three (add_place
+// with its name moves it, rename_place, remove_place), so the rules and the journal are the same as for the agent.
+const placeMarks = [], placeAt = {}; let placesKey = "", grab = null, editing = null;      // placeAt: where each is drawn (a dragged one: under the pointer)
+function places(list) {
+  const key = JSON.stringify(list) + ground;
+  if (!viewer || !places.ready || grab || key === placesKey) return;
+  placesKey = key;
+  placeMarks.splice(0).forEach(m => viewer.entities.remove(m));
+  if (editing && !list.some(p => p.name === editing)) placeEditClose();
+  for (const p of list) {
+    const n = p.name, live = f => new G.CallbackProperty(f, false);
+    placeAt[n] = [p.east, p.north];
+    const mark = viewer.entities.add({position: live(() => E([placeAt[n][0], placeAt[n][1], 0])),
+      point: {pixelSize: live(() => grab && grab.name === n || editing === n ? 14 : 10), color: n === "home" ? G.Color.WHITE : G.Color.fromCssColorString("#f5b301"),
+              outlineColor: G.Color.BLACK, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY},
+      label: {text: n, font: "13px sans-serif", fillColor: G.Color.WHITE, outlineColor: G.Color.BLACK, outlineWidth: 3, style: G.LabelStyle.FILL_AND_OUTLINE,
+              pixelOffset: new G.Cartesian2(0, -18), disableDepthTestDistance: Number.POSITIVE_INFINITY}});
+    if (n !== "home") mark.place = n;                 // home is the start point: not moved, not named anew
+    placeMarks.push(mark);
+  }
+}
+function levelAt(e) {                                 // where the pointer's ray meets the markers' level: [east, north]
+  const rect = viewer.scene.canvas.getBoundingClientRect(), origin = E([0, 0, 0]);
+  const ray = viewer.camera.getPickRay(new G.Cartesian2(e.clientX - rect.left, e.clientY - rect.top));
+  const hit = ray && G.IntersectionTests.rayPlane(ray, G.Plane.fromPointNormal(origin, G.Ellipsoid.WGS84.geodeticSurfaceNormal(origin)));
+  if (!hit) return null;
+  const g = G.Cartographic.fromCartesian(hit);
+  return [(G.Math.toDegrees(g.longitude) - SETUP.anchor.lon) * M_LON, (G.Math.toDegrees(g.latitude) - SETUP.anchor.lat) * M_LAT];
+}
+function placeEditClose() { editing = null; $("placeEdit").classList.remove("on"); }
+function placeEditOpen(name) {
+  const toWindow = G.SceneTransforms.worldToWindowCoordinates || G.SceneTransforms.wgs84ToWindowCoordinates;
+  const at = toWindow(viewer.scene, E([placeAt[name][0], placeAt[name][1], 0])), box = $("placeEdit");
+  if (!at) return;
+  editing = name;
+  box.style.left = at.x + "px"; box.style.top = at.y + "px"; box.classList.add("on");
+  $("placeEditName").value = name; $("placeEditName").focus(); $("placeEditName").select();
+}
+function placeRename() {
+  const name = editing, to = $("placeEditName").value.trim();
+  placeEditClose();
+  if (name && to && to !== name) send("rename_place", {name, to});
+}
+function placesInstall() {
+  const el = $("cesium");
+  el.addEventListener("pointerdown", e => {           // before the view's own handler: a marker is not a turn of the view
+    if (e.button !== 0 || e.shiftKey || e.ctrlKey || naming || !state) return;
+    const rect = viewer.scene.canvas.getBoundingClientRect();
+    const got = viewer.scene.pick(new G.Cartesian2(e.clientX - rect.left, e.clientY - rect.top)), name = got && got.id && got.id.place;
+    if (!name || !placeAt[name]) return placeEditClose();
+    e.stopPropagation(); e.preventDefault();
+    const at = levelAt(e) || placeAt[name];
+    grab = {name, x: e.clientX, y: e.clientY, off: [placeAt[name][0] - at[0], placeAt[name][1] - at[1]], moved: false};
+  }, true);
+  window.addEventListener("pointermove", e => {
+    if (!grab) return;
+    e.stopPropagation();
+    if (!grab.moved && Math.hypot(e.clientX - grab.x, e.clientY - grab.y) < 4) return;
+    const at = levelAt(e), R = SETUP.limits.area_radius_m;
+    if (!at) return;
+    if (!grab.moved) { grab.moved = true; placeEditClose(); el.classList.add("grab"); }
+    let east = at[0] + grab.off[0], north = at[1] + grab.off[1];
+    const far = Math.hypot(east, north);
+    if (far > R) { east *= R / far; north *= R / far; }      // it stays inside the area
+    placeAt[grab.name] = [east, north];
+    bar(`${grab.name}: ${east.toFixed(0)} ${tr("m east")}, ${north.toFixed(0)} ${tr("m north")}`);
+  }, true);
+  const drop = async (e, gone) => {
+    if (!grab) return;
+    e.stopPropagation();
+    const g = grab, [east, north] = placeAt[g.name].map(x => Math.round(x * 10) / 10);
+    el.classList.remove("grab");
+    if (!g.moved && !gone) { grab = null; return placeEditOpen(g.name); }
+    bar("");
+    if (!gone) await send("add_place", {name: g.name, east, north});
+    grab = null; placesKey = "";                      // drawn anew from the server's places: where it was, if refused
+    if (state) places(state.places);
+  };
+  window.addEventListener("pointerup", e => drop(e, false), true);
+  window.addEventListener("pointercancel", e => drop(e, true), true);
+  $("placeEditOk").onclick = placeRename;
+  $("placeEditDel").onclick = () => { const name = editing; placeEditClose(); if (name) send("remove_place", {name}); };
+  $("placeEditName").addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (e.key === "Enter") { e.preventDefault(); placeRename(); }
+    if (e.key === "Escape") { e.preventDefault(); placeEditClose(); }
+  });
+}
 function frame() {
   const t = performance.now(), dt = Math.min(0.1, (t - nav.last) / 1000); nav.last = t;
   for (const who of ["drone", "target"]) {             // drawn positions slide to the polled ones
     const o = now[who];
     if (!o) continue;
     o.pos = o.pos ? G.Cartesian3.lerp(o.pos, o.goal, 1 - Math.pow(0.001, dt), new G.Cartesian3()) : G.Cartesian3.clone(o.goal);
-    const kept = trail[who], last = kept[kept.length - 1];
-    if (!last || G.Cartesian3.distance(last, o.pos) > 1.0) { kept.push(G.Cartesian3.clone(o.pos)); if (kept.length > 3000) kept.shift(); }
+    const kept = trail[who], last = kept[kept.length - 1];      // old points drop out even when it stands still
+    while (kept.length && t - kept[0].at > TAIL_S * 1000) kept.shift();
+    if (!last || G.Cartesian3.distance(last, o.pos) > 1.0) kept.push(Object.assign(G.Cartesian3.clone(o.pos), {at: t}));
   }
   const d = now.drone;
   if (view === "onboard" && d && d.pos && state) {      // the drone's camera: its place, heading, tilt, field of view
@@ -366,7 +774,7 @@ function frame() {
 }
 function setView(v) {
   view = v;
-  document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === v));
+  $("view").value = v;
   if (viewer.camera.frustum.fov) viewer.camera.frustum.fov = rad(60);
   const centre = now.drone && now.drone.pos && now.target && now.target.pos
     ? G.Cartesian3.midpoint(now.drone.pos, now.target.pos, new G.Cartesian3()) : now.drone && now.drone.pos || E([0, 0, 0]);
@@ -376,7 +784,7 @@ function setView(v) {
   if (v === "chase") { nav.set(nav.state(now.drone && now.drone.pos || centre, rad(now.drone && now.drone.heading || 0), rad(-18), 45)); nav.follow = true; }
   if (v === "onboard") nav.cur = null;
 }
-document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => { b.blur(); setView(b.dataset.view); });
+$("view").onchange = () => { $("view").blur(); setView($("view").value); };
 
 function draw() {
   const live = who => new G.CallbackProperty(() => now[who] && now[who].pos || undefined, false);
@@ -388,6 +796,13 @@ function draw() {
     point: {pixelSize: 13, color: BLUE, outlineColor: G.Color.WHITE, outlineWidth: 2, disableDepthTestDistance: far}, label: label("drone")});
   viewer.entities.add({position: live("target"),
     point: {pixelSize: 13, color: RED, outlineColor: G.Color.WHITE, outlineWidth: 2, disableDepthTestDistance: far}, label: label("target")});
+  // the target's velocity: an arrow where it flies, as long as it flies in WAY_S seconds (stopped by hand: a short one, its course)
+  const WAY_S = 6, wayTo = () => {
+    const metres = Math.max(way.speed * WAY_S, 8), c = way.course * Math.PI / 180, m = G.Transforms.eastNorthUpToFixedFrame(now.target.pos);
+    return G.Matrix4.multiplyByPoint(m, new G.Cartesian3(metres * Math.sin(c), metres * Math.cos(c), 0), new G.Cartesian3()); };
+  viewer.entities.add({polyline: {positions: new G.CallbackProperty(() => now.target && now.target.pos && state && state.target && (way.speed > 0.2 || state.target.by_hand)
+      ? [now.target.pos, wayTo()] : [], false), width: 12, arcType: G.ArcType.NONE,
+    material: new G.PolylineArrowMaterialProperty(RED), depthFailMaterial: new G.PolylineArrowMaterialProperty(RED.withAlpha(0.6))}});
   line(() => trail.drone.length > 1 ? trail.drone : [], BLUE.withAlpha(0.8), 2);
   line(() => trail.target.length > 1 ? trail.target : [], RED.withAlpha(0.8), 2);
   // the drone's nose, and a line to the target while the camera sees it
@@ -398,37 +813,79 @@ function draw() {
     line(() => view !== "onboard" && now.drone && now.drone.pos && state ? [now.drone.pos, ahead(now.drone, 60, side * state.camera.fov / 2)] : [], BLUE.withAlpha(0.35), 1);
   line(() => now.drone && now.drone.pos && now.target && now.target.pos && state && state.target && state.target.in_camera_view ? [now.drone.pos, now.target.pos] : [],
        new G.PolylineDashMaterialProperty({color: G.Color.YELLOW, dashLength: 14}), 2);
+  const edge = [], R = SETUP.limits.area_radius_m;    // the area's edge, on the ground: no flight and no place beyond it, the target slides along it
+  for (let i = 0; i <= 120; i++) edge.push(E([R * Math.sin(i * Math.PI / 60), R * Math.cos(i * Math.PI / 60), 0]));
+  viewer.entities.add({polyline: {positions: edge, width: 3, clampToGround: true, classificationType: G.ClassificationType.BOTH,
+    material: new G.PolylineDashMaterialProperty({color: G.Color.WHITE.withAlpha(0.85), dashLength: 18})}});
   for (const who of ["drone", "target"])              // a stem to the ground under each
     line(() => { const o = now[who]; if (!o || !o.pos) return []; const c = G.Cartographic.fromCartesian(o.pos);
                  return [o.pos, G.Cartesian3.fromRadians(c.longitude, c.latitude, ground)]; }, G.Color.WHITE.withAlpha(0.5), 1);
-  viewer.entities.add({position: E([0, 0, 0]), point: {pixelSize: 9, color: G.Color.WHITE, outlineColor: G.Color.BLACK, outlineWidth: 2, disableDepthTestDistance: far}, label: label("home")});
+  places.ready = true;                                // home and the named places
+  if (state) places(state.places);
 }
+// The map, by the setting: buildings (a satellite picture on the terrain, OpenStreetMap's buildings as see-through
+// volumes), photo (Google's photorealistic 3D tiles: in Ukraine they hold no volume), plain (OpenStreetMap on a flat
+// globe, needs no token). ground is the height the page's metres up are counted from, as each map has it.
+let mapStyle = "plain", mapParts = [], mapTurn = 0;
+async function mapSet(style) {
+  const turn = ++mapTurn, anchor = G.Cartographic.fromDegrees(SETUP.anchor.lon, SETUP.anchor.lat), globe = viewer.scene.globe;
+  mapParts.splice(0).forEach(part => viewer.scene.primitives.remove(part));
+  viewer.imageryLayers.removeAll();
+  viewer.terrainProvider = new G.EllipsoidTerrainProvider();
+  globe.show = true; globe.depthTestAgainstTerrain = false;
+  let level = null;
+  if (style !== "plain" && !token) bar(tr("This map needs a Cesium ion token: the map is OpenStreetMap"), "no");
+  else if (style === "buildings") {
+    try {
+      viewer.terrainProvider = await G.createWorldTerrainAsync();
+      viewer.imageryLayers.add(G.ImageryLayer.fromProviderAsync(G.IonImageryProvider.fromAssetId(2)));
+      const houses = await G.createOsmBuildingsAsync({style: new G.Cesium3DTileStyle({color: "color('#e8edf2', 0.55)"})});
+      if (turn !== mapTurn) return;
+      mapParts.push(viewer.scene.primitives.add(houses));
+      globe.depthTestAgainstTerrain = true;
+      const got = await G.sampleTerrainMostDetailed(viewer.terrainProvider, [anchor]);
+      level = got[0] && isFinite(got[0].height) ? got[0].height : SETUP.anchor.ground_hae;
+    } catch (e) { console.error(e); bar(tr("The 3D tiles did not load (the token?): the map is OpenStreetMap"), "no"); }
+  } else if (style === "photo") {
+    try {
+      const tiles = await G.createGooglePhotorealistic3DTileset();
+      if (turn !== mapTurn) return;
+      mapParts.push(viewer.scene.primitives.add(tiles)); globe.show = false;
+      level = SETUP.anchor.ground_hae;
+      setTimeout(async () => {                        // the ground's real height under the start point, once the tiles are there
+        try { const got = await viewer.scene.sampleHeightMostDetailed([anchor], [], 0.5);
+              if (turn === mapTurn && got[0] && isFinite(got[0].height)) { ground = got[0].height; trail.drone.length = trail.target.length = 0; } } catch (e) { console.error(e); }
+      }, 4000);
+    } catch (e) { console.error(e); bar(tr("The 3D tiles did not load (the token?): the map is OpenStreetMap"), "no"); }
+  }
+  if (turn !== mapTurn) return;
+  if (level === null) {                               // a flat globe with OpenStreetMap, heights from the ellipsoid
+    viewer.terrainProvider = new G.EllipsoidTerrainProvider(); viewer.imageryLayers.removeAll(); globe.depthTestAgainstTerrain = false;
+    globe.baseColor = G.Color.fromCssColorString("#cfd8c8");
+    try { viewer.imageryLayers.addImageryProvider(new G.OpenStreetMapImageryProvider({url: "https://tile.openstreetmap.org/"})); } catch (e) { console.error(e); }
+    level = 0;
+  }
+  ground = level; trail.drone.length = trail.target.length = 0;
+  for (const who of ["drone", "target"]) if (now[who] && state && state[who]) {      // where they are, at the new ground
+    const o = state[who]; now[who].goal = E([o.x, o.y, o.height]); now[who].pos = G.Cartesian3.clone(now[who].goal);
+  }
+  if (nav.goal) setView(view);
+}
+$("mapSel").onchange = () => { mapStyle = $("mapSel").value; store.set("console-map", mapStyle); if (viewer) mapSet(mapStyle); };
 async function start(withTiles) {
   if (withTiles && token) G.Ion.defaultAccessToken = token;
   viewer = new G.Viewer("cesium", {baseLayerPicker: false, geocoder: false, homeButton: false, sceneModePicker: false,
     navigationHelpButton: false, animation: false, timeline: false, fullscreenButton: false, infoBox: false,
     selectionIndicator: false, baseLayer: false});
-  let tiles = null;
-  if (withTiles && token) {
-    try { tiles = await G.createGooglePhotorealistic3DTileset(); viewer.scene.primitives.add(tiles); viewer.scene.globe.show = false; }
-    catch (e) { console.error(e); bar("The 3D tiles did not load (the token?): the map is OpenStreetMap", "no"); }
-  }
-  if (tiles) ground = SETUP.anchor.ground_hae;
-  else {                                              // no token: a flat globe with OpenStreetMap, heights from the ellipsoid
-    viewer.scene.globe.baseColor = G.Color.fromCssColorString("#cfd8c8");
-    try { viewer.imageryLayers.addImageryProvider(new G.OpenStreetMapImageryProvider({url: "https://tile.openstreetmap.org/"})); } catch (e) { console.error(e); }
-  }
+  await mapSet(withTiles && token ? mapStyle : "plain");
   viewer.resize();
-  nav.install();
+  nav.install(); placesInstall();
   await poll();
   for (const who of ["drone", "target"]) if (now[who]) now[who].pos = G.Cartesian3.clone(now[who].goal);
   draw();
   setView("overview");
   setInterval(poll, 200);
-  if (tiles) setTimeout(async () => {                 // the ground's real height under the start point, once the tiles are there
-    try { const got = await viewer.scene.sampleHeightMostDetailed([G.Cartographic.fromDegrees(SETUP.anchor.lon, SETUP.anchor.lat)], [], 0.5);
-          if (got[0] && isFinite(got[0].height)) { ground = got[0].height; trail.drone.length = trail.target.length = 0; } } catch (e) { console.error(e); }
-  }, 4000);
+  missionPoll(); setInterval(missionPoll, 500);
 }
 // the experiment's own picture (OpenGL), beside the map
 $("feedBtn").onclick = () => {
@@ -436,11 +893,31 @@ $("feedBtn").onclick = () => {
   img.style.display = on ? "block" : "none"; $("feedBtn").classList.toggle("on", on);
   img.src = on ? "/video_feed" : "";
 };
-$("feed").onerror = () => { if ($("feed").style.display === "block") { $("feed").style.display = "none"; $("feedBtn").classList.remove("on"); bar("This run serves no GL picture", "no"); } };
+$("feed").onerror = () => { if ($("feed").style.display === "block") { $("feed").style.display = "none"; $("feedBtn").classList.remove("on"); bar(tr("This run serves no GL picture"), "no"); } };
 (async () => {
   SETUP = await api("/api/console/setup");
   M_LON = M_LAT * Math.cos(SETUP.anchor.lat * Math.PI / 180);
   SETUP.circuits.forEach(name => $("circuit").add(new Option(name, name)));
+  SETUP.directions.forEach(name => $("direction").add(new Option(name, name)));
+  if (SETUP.feed) $("feedBtn").style.display = "";
+  if (SETUP.new_session) { $("sessionNew").style.display = "";
+    (SETUP.engines || []).forEach(name => $("engineSel").add(new Option(tr(name), name, false, name === SETUP.engine)));
+    if (SETUP.engines) $("engineSel").style.display = "";
+    $("sessionNew").onclick = async () => {
+      const engine = $("engineSel").value || undefined;
+      $("sessionNew").disabled = $("engineSel").disabled = true; starting = true;
+      bar(tr("Starting a session") + (engine ? `: ${tr(engine)}` : "") + (engine === "PX4" ? tr(" (up to a minute, the page waits)") : "")); clearTimeout(bar.timer);
+      try {
+        const got = await api("/api/console/new_session", {engine});
+        if (!got.ok) { store.set("console-note", tr("Not started: ") + got.text); }
+      } catch (e) { store.set("console-note", String(e.message || e)); }
+      location.reload();
+    }; }
+  if (store.get("console-note")) { bar(store.get("console-note"), "no"); store.set("console-note", ""); }
+  mapStyle = ["buildings", "photo", "plain"].includes(store.get("console-map")) ? store.get("console-map") : SETUP.map;
+  $("mapSel").value = mapStyle;
+  pageWords();
+  missionShow();
   $("radius").value = SETUP.defaults.circuit_radius_m;
   listen();
   if (token) return start(true);

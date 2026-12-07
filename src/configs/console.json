@@ -1,7 +1,9 @@
 {
-  "description": "The operator console (src/utils_console.py): one drone commanded live by the page's buttons, a typed or spoken line (an agent) or a terminal, all through the same commands. Positions are the experiment's own metres: x east, y north of the start point, height up.",
-  "anchor": {"lat": 50.1018283, "lon": 14.2563505, "ground_hae": 406.75,
-             "note": "where the start point (0, 0) lies on the globe for the Cesium page; the flight itself knows no globe"},
+  "description": "The operator console (src/utils_console.py): one drone commanded live by the page's buttons, a typed or spoken line (an agent) or a terminal, all through the same commands. Positions are the experiment's own metres: x east, y north of the start point, height up. The places are the operator's: named, moved, renamed and removed on the page (or by the agent); a run keeps the changed list in configs/console_places.json, which then stands for the list here.",
+  "anchor": {"lat": 50.37875, "lon": 30.47854, "ground_hae": 212.0,
+             "note": "where the start point (0, 0) lies on the globe for the Cesium page: the central alley of VDNH (the Expocenter of Ukraine), Kyiv; the flight itself knows no globe. ground_hae is the ground's height there above the ellipsoid; the page samples it again from the 3D tiles"},
+  "map": "buildings",
+  "map_note": "what the Cesium page draws with a Cesium ion token. buildings: a satellite picture on the terrain with OpenStreetMap's buildings as plain volumes. photo: Google's photorealistic 3D tiles; in Ukraine they hold no volume (measured 2026-12: 3 to 13 m over buildings of 60 to 160 m), so there they are a flat picture",
   "limits": {
     "speed_min": 0.2,
     "speed_max": 20.0,
@@ -10,8 +12,19 @@
     "laps_max": 20,
     "camera_pitch_min_deg": -90,
     "camera_pitch_max_deg": 45,
-    "queue_max": 8
+    "queue_max": 8,
+    "area_radius_m": 400.0,
+    "move_min_m": 1.0,
+    "move_max_m": 400.0,
+    "height_min_m": 5.0,
+    "height_max_m": 40.0,
+    "places_max": 12
   },
-  "defaults": {"circuit_radius_m": 50.0, "circuit_laps": 1},
+  "defaults": {"circuit_radius_m": 50.0, "circuit_laps": 1, "takeoff_height_m": 10.0},
+  "places": [
+    {"name": "A", "east": 60.0, "north": 0.0},
+    {"name": "B", "east": 60.0, "north": 60.0},
+    {"name": "C", "east": 0.0, "north": 60.0}
+  ],
   "agent": {"enabled": true, "model": "claude-opus-5-5", "effort": "low", "max_tokens": 8000}
 }

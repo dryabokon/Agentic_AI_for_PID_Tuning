@@ -75,6 +75,8 @@ class Experimentor():
         self.Grabber_SITL = self.setup_grabber_SITL()
         self.PID = None
 
+        if str(self.config.connection_flight_controller).lower() in ('none', ''):      # --connection_flight_controller none: the native controller
+            self.config.connection_flight_controller = None
         if self.config.connection_flight_controller is not None and utils_controller_ros2_flask_client.Controller_ROS2_Flask(self.config.connection_flight_controller, None).is_available:
             self.Controller = utils_controller_ros2_flask_client.Controller_ROS2_Flask(self.config.connection_flight_controller, PX4_Airsim_sync=False)
         else:
@@ -91,8 +93,9 @@ class Experimentor():
         self.UI = None
 
         self.UI = utils_UI_Flask.WebApp(self.config)
-        self.Console = utils_console.Console(self)
-        self.Agent = utils_console_agent.Agent(self.Console)
+        self.Console = utils_console.Console(self, places_file=utils_console.PLACES)
+        self.Agent = utils_console_agent.Agent(self.Console, prompt_path=utils_console_agent.PROMPT,
+                                               tools=utils_console_agent.TOOLS)
         utils_console.install(self.UI.app, self.Console, self.Agent)      # its routes, before the server starts
         self.UI.console = self.Console
         threading.Thread(target=self.UI.run_web_server).start()
@@ -178,6 +181,7 @@ class Experimentor():
             return
 
         target_xyz = (self.config.SITL_target_X, self.config.SITL_target_Y, self.config.SITL_target_Z) if target_xyz is None else target_xyz
+        self.Controller_Target.set_velocity((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))      # a velocity a hand left (steer_target)
         self.Controller_Target.teleport(target_xyz,(0, 0, 0, 1.0))
         self.Controller_Target.set_empty_queue()
         self.PathPlanner_Target.clear_mission()
@@ -192,6 +196,16 @@ class Experimentor():
             self.Controller_Target.teleport(numpy.array([self.config.SITL_target_X, self.config.SITL_target_Y, self.config.SITL_target_Z]),(0, 0, 0, 1.0))
             p, o = self.Controller_Target.get_position()
             self.PathPlanner_Target.set_mission_custom(df.values[:, :3], 10, p, o, dynamic_orientation=True,orientation_bias_deg=0, nord_orientation=True)
+        return
+    # ----------------------------------------------------------------------------------------------------------------------
+    def steer_target(self, velocity_xy):
+        # the operator console's hand on the target (the red player): its circuit is dropped and it flies this velocity
+        # (east, north, m/s) at its height until told another; reset_target puts it back on its circuit
+        if self.Grabber_SITL.name != 'Grabber GL':
+            return
+        self.Controller_Target.set_empty_queue()
+        self.PathPlanner_Target.clear_mission()
+        self.Controller_Target.set_velocity((float(velocity_xy[0]), float(velocity_xy[1]), 0.0), (0.0, 0.0, 0.0))
         return
     # ----------------------------------------------------------------------------------------------------------------------
     def update_target_speed(self, do_increase=True):

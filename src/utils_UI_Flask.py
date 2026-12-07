@@ -150,7 +150,7 @@ class WebApp:
             yield (b'--frame\r\n'b'Content-Type: image/jpeg\r\n\r\n' + cv2.imencode('.jpg', image)[1].tobytes() + b'\r\n')
     # ----------------------------------------------------------------------------------------------------------------------
     def run_web_server(self):
-        self._server = make_server('0.0.0.0', 8509, self.app,threaded=True)
+        self._server = make_server('0.0.0.0', int(getattr(self.config, 'ui_port', 8509)), self.app,threaded=True)
         self._server.serve_forever()
     # ----------------------------------------------------------------------------------------------------------------------
     def run_web_server_old(self):
@@ -168,7 +168,7 @@ class WebApp:
         return ip
     # ----------------------------------------------------------------------------------------------------------------------
     def get_connection_string(self):
-        return f'http://{self.get_local_ip()}:8509/'
+        return f'http://{self.get_local_ip()}:{int(getattr(self.config, "ui_port", 8509))}/'
     # ----------------------------------------------------------------------------------------------------------------------
     def set_image(self,image):
         self.image = image

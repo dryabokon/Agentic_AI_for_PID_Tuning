@@ -3,7 +3,8 @@ from DL import config_base
 # ----------------------------------------------------------------------------------------------------------------------
 class cnfg_experiment(config_base.cnfg_base):
     folder_out = None
-    connection_flight_controller = 'http://127.0.0.1:5000'
+    connection_flight_controller = 'http://127.0.0.1:5000'    # the PX4 wrapper; 'none': the native controller
+    ui_port = 8509                       # the experiment's page; the console's own server (console_demo.py) gives its sessions another
     # ==================================================================================================================
     # SCENE
     UE = '4'

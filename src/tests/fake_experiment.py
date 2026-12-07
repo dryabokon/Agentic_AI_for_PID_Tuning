@@ -13,7 +13,7 @@ class FakeExperiment:
     def __init__(self, realtime=False):
         self.realtime = realtime              # True: a frame takes DT of the wall clock (the demo)
         self.config = SimpleNamespace(v_max=7.5, cam_pitch_deg=0, fov_deg=50, circuit_target="clover",
-                                      follow_distance_m=30.0, follow_min_distance_m=15.0)
+                                      follow_distance_m=30.0, follow_min_distance_m=15.0, tol_reach_dist_meters=3.0)
         self.position, self.yaws = [0.0, 0.0, 0.0], [0.0]
         self.target_current, self.target_angle = [100.0, 120.0, 12.0], 0.0
         self.ROI, self.ROIs = None, []
@@ -50,16 +50,22 @@ class FakeExperiment:
     def reset_target(self, target_xyz=None, rotate_deg=0.0):
         self.calls.append(f"reset_target({self.config.circuit_target})")
         self.target_current = list(target_xyz) if target_xyz is not None else [100.0, 120.0, 12.0]
-        self.target_angle = 0.0
+        self.target_angle, self.target_velocity = 0.0, None
+
+    def steer_target(self, velocity_xy):                    # by hand: this velocity (east, north) instead of its circle
+        self.calls.append(f"steer_target({velocity_xy[0]:g}, {velocity_xy[1]:g})")
+        self.target_velocity = list(velocity_xy)
 
     # the simulated world: one frame
     def frame(self):
         self.frames += 1
         if self.realtime:
             time.sleep(DT)
-        speed = self.Controller_Target.PID.config.v_max
+        speed, was = self.Controller_Target.PID.config.v_max, self.target_current
         self.target_angle += speed * DT / 120.0             # the target flies a circle of 120 m
         self.target_current = [100.0 + 120.0 * math.sin(self.target_angle), 120.0 * math.cos(self.target_angle), 12.0]
+        if getattr(self, "target_velocity", None) is not None:
+            self.target_current = [was[0] + self.target_velocity[0] * DT, was[1] + self.target_velocity[1] * DT, was[2]]
         east, north = self.target_current[0] - self.position[0], self.target_current[1] - self.position[1]
         off = math.atan2(north, east) - self.yaws[-1]
         seen = self.position[2] > 1.0 and abs(math.atan2(math.sin(off), math.cos(off))) < math.radians(self.config.fov_deg / 2)
@@ -152,6 +158,17 @@ class FakeMissions:
             P.process_key(None)
             if P.fly_to(P.queue[0], P.config.v_max):
                 P.queue.pop(0)
+
+    def fly_to_point(self, point, max_duration=30.0, stop=None):
+        P = self.parent
+        P.calls.append("fly_to_point(%.0f, %.0f, %.0f)" % tuple(point))
+        frames = int(max_duration / DT)
+        while frames > 0 and not P.interrupt and not (stop is not None and stop()):
+            frames -= 1
+            self.grab_and_process()
+            P.process_key(None)
+            if P.fly_to([float(v) for v in point], P.config.v_max):
+                break
 
     def fly_home(self):
         P = self.parent

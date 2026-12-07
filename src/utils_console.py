@@ -10,7 +10,17 @@ the planners). Nothing here computes a flight.
     flight commands   one at a time. A new one replaces what is flown (the running loop is interrupted) unless it is
                       sent with then=true: then it waits for its turn.
     now commands      done at the next frame, whatever is flown (a speed, the camera, the target, hold).
+    set commands      done at once: they change the console's own data only (the named places).
     hold              STOP: empties the queue and interrupts what is flown; needs no model and no confirmation.
+
+    a plan            create_plan: several flight commands in a row as one flight. It is data (steps of PLAN_STEPS, a
+                      step named repeat for the same steps several times), checked whole before it starts on a copy of
+                      the drone's state (_steps), and led by the console: each step goes through the rules again when
+                      its turn comes, from where the drone then is. Whatever ends a step before its end ends the plan;
+                      a plan is never resumed. No model is called while it is flown.
+    geometry          computed here, not by whoever asks: "20 m north of A" is go_to(place, bearing, distance),
+                      "forward 30 m" is move. A flight to a point never passes nearer to the target than the follow's
+                      minimum distance, and holds if the target comes that near on the way.
 
 Standard library only, so the rules are tested without the simulator (src/tests/test_console.py).
 """
@@ -23,56 +33,121 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = Path(__file__).resolve().parent / "configs" / "console.json"
 PAGE = Path(__file__).resolve().parent / "templates" / "console.html"
+PLACES = Path(__file__).resolve().parent / "configs" / "console_places.json"      # the places as the operator left them
 AUTHORS = ("operator", "agent", "cli", "system")
 CIRCUITS = ("square", "rect", "triangle", "star", "hexagon", "eight", "clover", "back_forth", "up_down")
 TARGET_CIRCUITS = ("clover", "eight")
 RECENT_S, RECENT_MAX = 60.0, 20
+BODY = {"forward": 0.0, "right": 90.0, "back": 180.0, "left": 270.0}          # deg clockwise from the drone's nose
+COMPASS = {"north": 0.0, "east": 90.0, "south": 180.0, "west": 270.0}
+DIRECTIONS = tuple(BODY) + tuple(COMPASS) + ("up", "down")
+PLAYER = ("target",)      # the red player's own: never an agent's tool, and too many to record (a held key)
+PLAN_STEPS = ("takeoff", "go_to", "move", "fly_circuit", "follow", "run_laps", "return_home", "land")
+PLAN_MAX, PLAN_FLOWN, REPEAT_MAX = 12, 40, 10      # steps as written, steps once the repeats are written out, times
+HOME = "home"                                      # the start point: a place nobody names or removes
 
-# name -> (title, kind, {parameter: (kind, required, help)})
-# kind of a command: flight (one at a time) / now (at the next frame); of a parameter: number / integer / circuit /
-# target_circuit
+# name -> (title, kind, {parameter: (kind, required, help[, (least, most, unit)])})
+# least and most of a number: a number, or the name of one of the limits (configs/console.json): the rule that refuses
+# and what the agent and the page are told are this one entry
+# kind of a command: flight (one at a time) / now (at the next frame) / set (at once: the console's own data);
+# of a parameter: number / integer / circuit / target_circuit / direction / place / text / steps
 COMMANDS = {
     "takeoff": ("Take off and hold", "flight", {}),
     "follow": ("Follow the target by the camera at the follow distance, until it has been held there or is lost",
                "flight", {}),
     "run_laps": ("Follow the target for several laps: before each lap the target is put ahead of the drone", "flight", {
-        "laps": ("integer", True, "how many laps")}),
+        "laps": ("integer", True, "how many laps", (1, "laps_max", "laps"))}),
     "fly_circuit": ("Fly a figure from where the drone is", "flight", {
         "name": ("circuit", True, "the figure"),
-        "radius": ("number", False, "its size, metres (default: defaults.circuit_radius_m)"),
-        "laps": ("integer", False, "how many times (default 1)")}),
+        "radius": ("number", False, "its size, metres (default: defaults.circuit_radius_m)",
+                   ("radius_min_m", "radius_max_m", "m")),
+        "laps": ("integer", False, "how many times (default 1)", (1, "laps_max", "laps"))}),
+    "go_to": ("Fly to a point and hold there: a named place, a point beside a place, or metres from the start point",
+              "flight", {
+        "place": ("place", False, "a named place (the state lists them; home is the start point)"),
+        "bearing": ("number", False, "with place and distance: the point lies this way from the place, deg clockwise "
+                                     "from north"),
+        "distance": ("number", False, "with place and bearing: level metres from the place", (0.0, "move_max_m", "m")),
+        "east": ("number", False, "metres east of the start point (with north, instead of place)"),
+        "north": ("number", False, "metres north of the start point"),
+        "height": ("number", False, "metres up (default: the drone's own)", ("height_min_m", "height_max_m", "m"))}),
+    "move": ("Move by metres from where the drone is, and hold there", "flight", {
+        "direction": ("direction", True, "forward / back / left / right: by the drone's nose; north / south / east / "
+                                         "west; up / down"),
+        "distance": ("number", True, "metres", ("move_min_m", "move_max_m", "m"))}),
+    "create_plan": ("Fly a plan: several commands in a row, checked whole before it starts, flown step by step",
+                    "flight", {
+        "steps": ("steps", True, "the commands in order, each {name, params}; name is one of " + ", ".join(PLAN_STEPS) +
+                                 ", or repeat with params {times, steps} for the same steps several times")}),
     "return_home": ("Fly back over the start point and hold there", "flight", {}),
     "land": ("Land here", "flight", {}),
     "end_session": ("Land and end the session: the run's report is written", "flight", {}),
     "hold": ("Stop what is flown, empty the queue and hold", "now", {}),
-    "set_speed": ("Set the drone's top speed", "now", {"speed": ("number", True, "metres per second")}),
-    "set_target_speed": ("Set the target's speed", "now", {"speed": ("number", True, "metres per second")}),
+    "set_speed": ("Set the drone's top speed", "now", {
+        "speed": ("number", True, "metres per second", ("speed_min", "speed_max", "m/s"))}),
+    "set_target_speed": ("Set the target's speed", "now", {
+        "speed": ("number", True, "metres per second", ("speed_min", "speed_max", "m/s"))}),
+    "target": ("Steer the target by hand (the red player's own: never the agent's)", "now", {
+        "turn": ("number", False, "degrees added to its course, right is plus"),
+        "course": ("number", False, "its course, deg clockwise from north (instead of turn)"),
+        "faster": ("number", False, "m/s added to its speed, minus slows it"),
+        "speed": ("number", False, "its speed along its course, m/s; minus is backwards (instead of faster)"),
+        "side": ("number", False, "its speed across its course, m/s: plus to its right, minus to its left, 0 none")}),
     "reset_target": ("Put the target back at its start", "now", {
         "circuit": ("target_circuit", False, "the path it then flies (default: the one it has)")}),
-    "camera_pitch": ("Tilt the camera", "now", {"pitch": ("number", True, "degrees: minus looks at the ground, plus at "
-                                                                             "the sky")}),
+    "camera_pitch": ("Tilt the camera", "now", {
+        "pitch": ("number", True, "degrees: minus looks at the ground, plus at the sky",
+                  ("camera_pitch_min_deg", "camera_pitch_max_deg", "deg"))}),
+    "add_place": ("Name a place, or move the one of that name", "set", {
+        "name": ("text", True, "its name"), "east": ("number", True, "metres east of the start point"),
+        "north": ("number", True, "metres north of the start point")}),
+    "rename_place": ("Rename a place", "set", {"name": ("text", True, "its name now"), "to": ("text", True, "its new name")}),
+    "remove_place": ("Remove a place", "set", {"name": ("text", True, "its name")}),
 }
 THEN = ("bool", False, "true: start when what is flown now is finished, instead of replacing it (steps in a row)")
-NEEDS_AIR = ("follow", "run_laps", "fly_circuit")       # these take off by themselves when the drone is on the ground
+NEEDS_AIR = ("follow", "run_laps", "fly_circuit", "go_to", "move")   # these take off by themselves from the ground
 READS = {"read_state": "Read the state: the drone, the target, what is flown and what waits, limits, the last "
                        "minute's events"}
 DOING = {"takeoff": "taking off", "follow": "following the target", "run_laps": "following the target, by laps",
-         "fly_circuit": "flying a figure", "return_home": "returning home", "land": "landing",
+         "fly_circuit": "flying a figure", "go_to": "flying to a point", "move": "moving",
+         "create_plan": "flying a plan", "return_home": "returning home", "land": "landing",
          "end_session": "landing to end the session"}
 
 
-def catalog():
-    """The commands and the reads as data: what the page draws and the agent is given as tools."""
+def bounds(spec, limits):
+    """(least, most, unit) of a parameter as its catalog entry bounds it, or None: it has no bounds of its own."""
+    if len(spec) < 4:
+        return None
+    least, most, unit = spec[3]
+    return (limits[least] if isinstance(least, str) else least), (limits[most] if isinstance(most, str) else most), unit
+
+
+def catalog(limits=None):
+    """The commands and the reads as data: what the page draws and the agent is given as tools. With the limits, a
+    bounded parameter carries its min, max and unit."""
     out = []
     for name, (title, kind, params) in COMMANDS.items():
         params = dict(params, then=THEN) if kind == "flight" else params
-        out.append({"name": name, "title": title, "kind": kind,
-                    "params": [{"name": p, "kind": k, "required": r, "help": h} for p, (k, r, h) in params.items()]})
+        entry = {"name": name, "title": title, "kind": kind, "player": name in PLAYER, "params": []}
+        for key, spec in params.items():
+            param = {"name": key, "kind": spec[0], "required": spec[1], "help": spec[2]}
+            if limits is not None and bounds(spec, limits):
+                param["min"], param["max"], param["unit"] = bounds(spec, limits)
+            entry["params"].append(param)
+        out.append(entry)
     return out + [{"name": name, "title": title, "kind": "read", "params": []} for name, title in READS.items()]
 
 
 def load_config(path=CONFIG):
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def nearest_on_path(a, b, p):
+    """Level metres from the point p to the nearest point of the straight flight a -> b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = dx * dx + dy * dy
+    k = 0.0 if length < 1e-9 else min(1.0, max(0.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length))
+    return math.hypot(a[0] + k * dx - p[0], a[1] + k * dy - p[1])
 
 
 def env_value(name, root=ROOT):
@@ -98,10 +173,20 @@ class Refused(Exception):
 
 
 class Console:
-    def __init__(self, parent, cfg=None, clock=time.time):
+    def __init__(self, parent, cfg=None, clock=time.time, places_file=None):
         self.parent = parent                  # the Experimentor: its planners and managers fly the commands
         self.cfg = cfg or load_config()
         self.limits, self.clock = self.cfg["limits"], clock
+        self.places_file = places_file        # where the places are kept between runs (None: this run only)
+        places = self.cfg.get("places", [])
+        if places_file and Path(places_file).is_file():
+            try:
+                places = json.loads(Path(places_file).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass                          # an unreadable file: the config's places
+        self.places = {p["name"]: [float(p["east"]), float(p["north"])] for p in places}
+        self.fell_short = None                # why the flight being flown ended short of its goal (the target lost)
+        self.count = 0                        # commands and the agent's turns, numbered in the order they came
         self.lock = threading.RLock()
         self.t0 = clock()
         self.live = False                     # True while Console.run() leads the flight (the --mission console run)
@@ -109,6 +194,9 @@ class Console:
         self.records, self.journal = [], []
         self.queue, self.now, self.current = [], [], None      # flights waiting, now commands waiting, the flight flown
         self.why_interrupted = None           # stopped / replaced: what the interrupted flight's record will say
+        self.steer = None                     # the target steered by hand: {"course", "speed", "side"}; None: it flies its circuit
+        self.steer_sent = None                # the velocity last given to it, (east, north) m/s
+        self.target_track = []                # (seconds, position) of the target's last second: its course is read off it
         self.track = []                       # (seconds, position) of the last second: the speed is read off it
         self.on_stop = None                   # called when hold is accepted (the agent drops its unsent commands)
 
@@ -129,6 +217,12 @@ class Console:
                     pass                      # the journal on disk is a record, never a reason to stop a flight
             return entry
 
+    def order(self):
+        """The next number of the order things came in: a command's record, a turn of the agent."""
+        with self.lock:
+            self.count += 1
+            return self.count
+
     def say(self, who, text, kind="chat"):
         return self.note(who, kind, text)
 
@@ -147,19 +241,19 @@ class Console:
             raise Refused(f"{key} {params[key]:g} {unit} is outside {low:g} to {high:g} {unit}",
                           instead=dict(params, **{key: allowed}))
 
-    def _verdict(self, name, params):
-        """The checked parameters of a command, or Refused. Nothing changes."""
+    def _params(self, name, params, plan_step=False):
+        """A command's parameters, typed and inside the limits, or Refused. Nothing of the drone's state is read."""
         if name not in COMMANDS:
             raise Refused(f"there is no command {name}: the catalog has {', '.join(COMMANDS)}")
         title, kind, spec = COMMANDS[name]
-        spec = dict(spec, then=THEN) if kind == "flight" else spec
+        spec = dict(spec, then=THEN) if kind == "flight" and not plan_step else spec
         if not isinstance(params, dict):
             raise Refused("params must be an object")
         unknown = [key for key in params if key not in spec]
         if unknown:
             raise Refused(f"{name} takes no {', '.join(unknown)}" + (f": it takes {', '.join(spec)}" if spec else ""))
         out = {}
-        for key, (ptype, required, _) in spec.items():
+        for key, (ptype, required, *_) in spec.items():
             if params.get(key) is None:
                 if required:
                     raise Refused(f"{name} needs {key}")
@@ -170,66 +264,267 @@ class Console:
                 if not isinstance(params[key], bool):
                     raise Refused(f"{key} must be true or false")
                 out[key] = params[key]
+            elif ptype in ("text", "place"):
+                if not isinstance(params[key], str) or not 1 <= len(params[key].strip()) <= 24:
+                    raise Refused(f"{key} is a name of 1 to 24 characters")
+                out[key] = params[key].strip()
+            elif ptype == "steps":
+                out[key] = params[key]                    # checked whole, with the drone's state: _steps
             else:
-                allowed = CIRCUITS if ptype == "circuit" else TARGET_CIRCUITS
+                allowed = {"circuit": CIRCUITS, "target_circuit": TARGET_CIRCUITS, "direction": DIRECTIONS}[ptype]
                 if params[key] not in allowed:
                     raise Refused(f"{key} is one of {', '.join(allowed)}")
                 out[key] = params[key]
-        lim = self.limits
         if name == "fly_circuit":
             out.setdefault("radius", self.cfg["defaults"]["circuit_radius_m"])
             out.setdefault("laps", self.cfg["defaults"]["circuit_laps"])
-            self._within(out, "radius", lim["radius_min_m"], lim["radius_max_m"], "m")
-        if name in ("fly_circuit", "run_laps"):
-            self._within(out, "laps", 1, lim["laps_max"], "laps")
-        if name in ("set_speed", "set_target_speed"):
-            self._within(out, "speed", lim["speed_min"], lim["speed_max"], "m/s")
-        if name == "camera_pitch":
-            self._within(out, "pitch", lim["camera_pitch_min_deg"], lim["camera_pitch_max_deg"], "deg")
+        for key, entry in spec.items():                   # the bounds the catalog declares
+            if key in out and bounds(entry, self.limits):
+                self._within(out, key, *bounds(entry, self.limits))
+        return out
+
+    def _ghost(self, then=None):
+        """The drone as it will be when a new flight starts: after what waits (then) or after what it replaces.
+        known: its place then is its place now (nothing is flown before it)."""
+        before = ([self.current] if self.current else []) + self.queue if then else \
+                 [self.current] if self.current and self.current["name"] in ("takeoff", "land", "end_session") else []
+        airborne, ending = self.airborne, False
+        for record in before:
+            if "ends_airborne" in record:                  # a plan: as its last step leaves the drone
+                airborne = record["ends_airborne"]
+            elif record["name"] in ("takeoff",) + NEEDS_AIR:
+                airborne = True
+            elif record["name"] in ("land", "end_session"):
+                airborne = False
+            ending = ending or record["name"] == "end_session"
+        position, yaws = getattr(self.parent, "position", None), getattr(self.parent, "yaws", None)
+        return {"airborne": airborne, "ending": ending,
+                "pos": [float(v) for v in position[:3]] if position is not None else [0.0, 0.0, 0.0],
+                "heading": (90.0 - math.degrees(yaws[-1])) % 360 if yaws else 0.0,
+                "known": position is not None and not (then and any(r["name"] != "takeoff" for r in before))}
+
+    @staticmethod
+    def _air(name, ghost, later=False):
+        """What cannot be flown from the ground, or from the air."""
+        if name == "takeoff" and ghost["airborne"]:
+            raise Refused("the drone is in the air by then" if later else "the drone is already in the air")
+        if name in ("land", "return_home") and not ghost["airborne"]:
+            raise Refused("the drone is on the ground by then" if later else "the drone is on the ground")
+
+    def _place_point(self, name):
+        """(the place's name as it is kept, [east, north])."""
+        if name.lower() == HOME:
+            return HOME, [0.0, 0.0]
+        found = [n for n in self.places if n == name] or [n for n in self.places if n.lower() == name.lower()]
+        if len(found) != 1:
+            raise Refused(f"there is no place {name}: the places are {', '.join([HOME] + list(self.places))}")
+        return found[0], self.places[found[0]]
+
+    def _target_gap(self, pos):
+        """Level metres from a point to the target, and the least the drone keeps; (None, least) with no target."""
+        target = getattr(self.parent, "target_current", None)
+        least = float(getattr(self.parent.config, "follow_min_distance_m", 15.0))
+        return (None if target is None else math.hypot(pos[0] - target[0], pos[1] - target[1])), least
+
+    def _aim(self, name, params, ghost):
+        """Where a go_to or a move ends, from the drone as the ghost has it: {point, text, metres}, or Refused.
+        point is None when it can only be told when the flight starts (a move after a flight that ends anywhere)."""
+        lim, pos, known = self.limits, ghost["pos"], ghost["known"]
+        level = pos[2] if ghost["airborne"] else self.cfg["defaults"]["takeoff_height_m"]      # it takes off first
+        if name == "go_to":
+            beside = [key for key in ("bearing", "distance") if key in params]
+            if "place" in params:
+                if "east" in params or "north" in params or len(beside) == 1:
+                    raise Refused("go_to takes a place alone, a place with both bearing and distance, or east and north")
+                place, spot = self._place_point(params["place"])
+                east, north, where = spot[0], spot[1], f"to {place}"
+                if beside:
+                    rad = math.radians(params["bearing"])
+                    east, north = east + params["distance"] * math.sin(rad), north + params["distance"] * math.cos(rad)
+                    where = f"to {params['distance']:g} m from {place}, bearing {params['bearing'] % 360:.0f} deg"
+            elif "east" in params and "north" in params and not beside:
+                east, north = params["east"], params["north"]
+                where = f"to {east:.0f} m east, {north:.0f} m north"
+            else:
+                raise Refused("go_to needs a place, or both east and north")
+            point = [east, north, params.get("height", level)]
+            text = f"flies {where}" + (f", {params['height']:g} m up" if "height" in params else "")
+        else:
+            direction, far = params["direction"], params["distance"]
+            if not known:                                  # by the nose and the place of the moment it starts
+                return {"point": None, "metres": far, "text": f"moves {far:g} m {direction} from where it then is"}
+            if direction in ("up", "down"):
+                point = [pos[0], pos[1], level + (far if direction == "up" else -far)]
+                if not lim["height_min_m"] <= point[2] <= lim["height_max_m"]:
+                    raise Refused(f"that is {point[2]:.0f} m up: the heights are {lim['height_min_m']:g} to "
+                                  f"{lim['height_max_m']:g} m")
+                text = f"goes {direction} {far:g} m, to {point[2]:.0f} m up"
+            else:
+                course = COMPASS[direction] if direction in COMPASS else (ghost["heading"] + BODY[direction]) % 360
+                rad = math.radians(course)
+                point = [pos[0] + far * math.sin(rad), pos[1] + far * math.cos(rad), level]
+                text = f"moves {far:g} m {direction}, course {course:.0f} deg"
+        out = math.hypot(point[0], point[1])
+        if out > lim["area_radius_m"]:
+            edge = name == "go_to" and "east" in params and dict(
+                params, east=round(point[0] / out * lim["area_radius_m"], 1), north=round(point[1] / out * lim["area_radius_m"], 1))
+            raise Refused(f"that is {out:.0f} m from the start point: the area ends at {lim['area_radius_m']:g} m",
+                          instead=edge or None)
+        self._clear_of_target(pos if known else None, point)
+        return {"point": point, "text": text,
+                "metres": round(math.dist(pos, point), 1) if known else None}
+
+    def _clear_of_target(self, start, aim):
+        """Refuse a flight that passes nearer to the target (where it is now) than the follow's minimum distance,
+        unless it only leaves. The drone never flies up to the target: this is the same rule for a flight to a point."""
+        target = getattr(self.parent, "target_current", None)
+        if target is None:
+            return
+        gap, least = self._target_gap(aim)
+        near = gap if start is None else nearest_on_path(start, aim, target)
+        if near < least - 1e-6 and (start is None or near < self._target_gap(start)[0] - 1e-6):
+            raise Refused(f"that passes {near:.0f} m from the target: the drone keeps {least:g} m from it")
+
+    def _steps(self, steps, ghost):
+        """A whole plan checked before it starts: each step by the same rules, from where the one before it leaves the
+        drone. The steps to fly (a repeat written out), and whether the drone is in the air at the end."""
+        if not isinstance(steps, list) or not steps:
+            raise Refused(f"a plan has 1 to {PLAN_MAX} steps")
+        written, flat = 0, []                              # a repeat written out: its steps, times over, each with its lap
+        for step in steps:
+            if isinstance(step, dict) and step.get("name") == "repeat":
+                inner, times = (step.get("params") or {}).get("steps"), (step.get("params") or {}).get("times")
+                if not isinstance(inner, list) or not inner or not isinstance(times, int) or isinstance(times, bool) \
+                        or not 2 <= times <= REPEAT_MAX or any(isinstance(s, dict) and s.get("name") == "repeat" for s in inner):
+                    raise Refused(f"repeat takes {{times, steps}}: times a whole number from 2 to {REPEAT_MAX}, steps "
+                                  "the commands to fly that many times (no repeat inside a repeat)")
+                written += len(inner)
+                flat += [(s, [lap + 1, times]) for lap in range(times) for s in inner]
+            else:
+                written += 1
+                flat.append((step, None))
+        if written > PLAN_MAX:
+            raise Refused(f"a plan has 1 to {PLAN_MAX} steps as written (a repeat's own steps counted once)")
+        if len(flat) > PLAN_FLOWN:
+            raise Refused(f"that is {len(flat)} steps to fly: a plan flies at most {PLAN_FLOWN}")
+        ghost, out = dict(ghost, pos=list(ghost["pos"])), []
+        for i, (step, lap) in enumerate(flat):
+            try:
+                if not isinstance(step, dict) or step.get("name") not in PLAN_STEPS:
+                    raise Refused(f"a step is {{name, params}}, its name one of {', '.join(PLAN_STEPS)}, or repeat")
+                name = step["name"]
+                params = self._params(name, step.get("params") or {}, plan_step=True)
+                self._air(name, ghost, later=True)
+                text, says, fly, metres = self._words(name, params), None, None, None
+                takeoff = self.cfg["defaults"]["takeoff_height_m"]
+                if name in ("go_to", "move"):
+                    aim = self._aim(name, params, ghost)
+                    text, says, metres = f"{text}: {aim['text']}", aim["text"], aim["metres"]
+                    if aim["point"] is None:
+                        ghost["known"] = False
+                    else:
+                        if name == "move" and params["direction"] not in ("up", "down"):
+                            # forward / right are by the nose as it is when the plan is checked: the point is kept,
+                            # however the nose turns on the way (a square is forward, right, back, left)
+                            fly = {"name": "go_to", "params": {"east": round(aim["point"][0], 1) + 0.0,
+                                                               "north": round(aim["point"][1], 1) + 0.0}}
+                        ghost["pos"] = list(aim["point"])
+                elif name in ("fly_circuit", "follow", "run_laps"):
+                    ghost["known"] = False                 # where and how they end is not known beforehand
+                elif name == "return_home":
+                    ghost["pos"][:2] = [0.0, 0.0]
+                if name == "land":
+                    ghost["airborne"], ghost["pos"][2] = False, 0.0
+                elif not ghost["airborne"]:
+                    ghost["airborne"], ghost["pos"][2] = True, max(ghost["pos"][2], takeoff)
+            except Refused as refusal:
+                raise Refused(f"step {i + 1}" + (f" (lap {lap[0]} of {lap[1]})" if lap else "") + f": {refusal.reason}")
+            out.append({"n": i + 1, "name": name, "params": params, "text": text, "says": says, "fly": fly, "metres": metres,
+                        "lap": lap, "state": "waiting", "t": None, "t_end": None, "note": None})
+        return out, ghost["airborne"]
+
+    def _verdict(self, name, params):
+        """(the checked parameters of a command, what the rules computed for it), or Refused. Nothing changes."""
+        out, more = self._params(name, params), {}
+        kind = COMMANDS[name][1]
         if name in ("set_target_speed", "reset_target") and getattr(self.parent, "Controller_Target", None) is None:
             raise Refused("this run has no simulated target to command")
+        if kind == "set":
+            more["says"] = self._place(name, out, apply=False)
         if kind == "flight":
             if not self.live:
                 raise Refused("this run flies its own fixed mission: start it with --mission console to command flights "
-                              "(hold, the speeds, the camera and the target work in any run)")
+                              "(hold, the speeds, the camera, the target and the places work in any run)")
             if getattr(self.parent, "should_be_closed", False):
                 raise Refused("the session is ending")
-            after = self._after(out.get("then"))
-            if name == "takeoff" and after["airborne"]:
-                raise Refused("the drone is already in the air" if self.airborne else "a takeoff is already ordered")
-            if name in ("land", "return_home") and not after["airborne"]:
-                raise Refused("the drone is on the ground", instead=None)
-            if after["ending"] and out.get("then"):
+            ghost = self._ghost(out.get("then"))
+            if name == "takeoff" and ghost["airborne"] and not self.airborne:
+                raise Refused("a takeoff is already ordered")
+            self._air(name, ghost)
+            if ghost["ending"] and out.get("then"):
                 raise Refused("the session ends before this would start")
-            if out.get("then") and len(self.queue) >= lim["queue_max"]:
-                raise Refused(f"at most {lim['queue_max']} flights wait in a row")
-        return out
-
-    def _after(self, then):
-        """Where the drone will be when a new flight starts: after what waits (then) or after what it replaces."""
-        before = [r["name"] for r in ([self.current] if self.current else []) + self.queue] if then else \
-                 [self.current["name"]] if self.current and self.current["name"] in ("takeoff", "land", "end_session") else []
-        airborne, ending = self.airborne, False
-        for name in before:
-            if name in ("takeoff",) + NEEDS_AIR:
-                airborne = True
-            if name in ("land", "end_session"):
-                airborne = False
-            ending = ending or name == "end_session"
-        return {"airborne": airborne, "ending": ending}
+            if out.get("then") and len(self.queue) >= self.limits["queue_max"]:
+                raise Refused(f"at most {self.limits['queue_max']} flights wait in a row")
+            if name in ("go_to", "move"):
+                aim = self._aim(name, out, ghost)
+                more.update(says=aim["text"], metres=aim["metres"])
+            if name == "create_plan":
+                more["plan"], more["ends_airborne"] = self._steps(out["steps"], ghost)
+                more["says"] = "; ".join(f"{s['n']}) {s['text']}" for s in more["plan"])
+        return out, more
 
     def check(self, name, params):
         """What a command would do; nothing changes."""
         with self.lock:
             try:
-                return {"ok": True, "params": self._verdict(name, params or {}), "text": self._words(name, params or {})}
+                out, more = self._verdict(name, params or {})
+                return {"ok": True, "params": out, "text": self._words(name, out), "says": more.get("says"),
+                        "steps": [s["text"] for s in more.get("plan", [])]}
             except Refused as refusal:
                 return {"ok": False, "text": refusal.reason, "instead": refusal.instead}
 
     @staticmethod
     def _words(name, params):
-        inner = ", ".join(f"{k}={v:g}" if isinstance(v, float) else f"{k}={v}" for k, v in params.items() if k != "then")
+        def value(k, v):
+            return f"{len(v)} steps" if k == "steps" and isinstance(v, list) else \
+                f"{k}={v:g}" if isinstance(v, float) else f"{k}={v}"
+        inner = ", ".join(value(k, v) for k, v in params.items() if k != "then")
         return f"{name}({inner})" + (" after what is flown" if params.get("then") else "")
+
+    def _place(self, command, params, apply):
+        """Name a place or move it, rename it, remove it. A flight on its way keeps the point it was sent to."""
+        name, places = params["name"], dict(self.places)
+        if name.lower() == HOME or params.get("to", "").lower() == HOME:
+            raise Refused(f"{HOME} is the start point: it is not named anew, moved or removed")
+        if command == "add_place":
+            if math.hypot(params["east"], params["north"]) > self.limits["area_radius_m"]:
+                raise Refused(f"that is outside the area ({self.limits['area_radius_m']:g} m from the start point)")
+            if name not in places and len(places) >= self.limits["places_max"]:
+                raise Refused(f"at most {self.limits['places_max']} places are kept")
+            text = f"Place {name}: {params['east']:.0f} m east, {params['north']:.0f} m north" + (", moved" if name in places else "")
+            places[name] = [round(params["east"], 1), round(params["north"], 1)]
+        elif name not in places:
+            raise Refused(f"there is no place {name}: the places are {', '.join(places) or 'none'}")
+        elif command == "rename_place":
+            if params["to"] != name and params["to"] in places:
+                raise Refused(f"there is a place {params['to']} already")
+            places = {(params["to"] if n == name else n): p for n, p in places.items()}      # it keeps its turn
+            text = f"Place {name} is now {params['to']}"
+        else:
+            del places[name]
+            text = f"Place {name} is removed"
+        if apply:
+            self.places = places
+            if self.places_file:
+                try:
+                    Path(self.places_file).write_text(json.dumps(self._places_list(), ensure_ascii=False, indent=1) + "\n",
+                                                      encoding="utf-8")
+                except OSError:
+                    pass                      # the places stay for this run
+        return text
+
+    def _places_list(self):
+        return [{"name": n, "east": p[0], "north": p[1]} for n, p in self.places.items()]
 
     # ------------------------------------------------------------------------------------------------ taking a command
     def command(self, name, params=None, author="operator"):
@@ -237,19 +532,36 @@ class Console:
         params = params or {}
         if author not in AUTHORS:
             author = "cli"
+        if name in PLAYER:                    # a hand on the target: done here, no record (a held key sends ten a second)
+            with self.lock:
+                try:
+                    if author == "agent":
+                        raise Refused("the target is the red player's: a person steers it, not the agent")
+                    return {"name": name, "state": "done", "text": self._steer(self._params(name, params)), "instead": None}
+                except Refused as refusal:
+                    return {"name": name, "state": "refused", "text": refusal.reason, "instead": refusal.instead}
         with self.lock:
-            record = {"id": len(self.records), "t": self.seconds(), "name": name, "params": params, "author": author,
-                      "state": "waiting", "text": self._words(name, params if isinstance(params, dict) else {}),
+            record = {"id": len(self.records), "order": self.order(), "t": self.seconds(), "t_end": None,
+                      "name": name, "params": params,
+                      "author": author, "state": "waiting",
+                      "text": self._words(name, params if isinstance(params, dict) else {}),
                       "instead": None, "result": None}
             self.records.append(record)
             try:
-                record["params"] = params = self._verdict(name, params)
+                record["params"], more = self._verdict(name, params)
+                params = record["params"]
             except Refused as refusal:
-                record.update(state="refused", text=refusal.reason, instead=refusal.instead)
+                record.update(state="refused", text=refusal.reason, instead=refusal.instead, t_end=record["t"])
                 self.note(author, "refused", f"{name}: {refusal.reason}", command=record["id"])
-                return dict(record)
-            record["text"] = self._words(name, params)
-            if name == "hold":
+                return self._brief(record)
+            record.update(more, text=self._words(name, params))
+            if "plan" in record:                          # the steps it flies: a repeat written out
+                record["text"] = self._words(name, dict(params, steps=record["plan"]))
+            said = record["text"] + (f": {record['says']}" if record.get("says") else "")
+            if COMMANDS[name][1] == "set":                # the console's own data: done here, at once
+                record.update(state="done", t_end=record["t"], result=self._place(name, params, apply=True))
+                self.note(author, "command", record["result"], command=record["id"])
+            elif name == "hold":
                 self._drop_queue("stopped")
                 landing = self.current and self.current["name"] in ("takeoff", "land", "end_session")
                 if self.current and not landing:
@@ -262,19 +574,29 @@ class Console:
                     self.on_stop("STOP was pressed")
             elif COMMANDS[name][1] == "now":
                 self.now.append(record)
-                self.note(author, "command", record["text"], command=record["id"])
+                self.note(author, "command", said, command=record["id"])
             else:
                 if not params.get("then"):
                     self._drop_queue("replaced")
                     if self.current and self.current["name"] not in ("takeoff", "land", "end_session"):
                         self._interrupt("replaced")
                 self.queue.append(record)
-                self.note(author, "command", record["text"], command=record["id"])
-            return dict(record)
+                self.note(author, "command", said, command=record["id"])
+            return self._brief(record)
+
+    @staticmethod
+    def _brief(record):
+        """A record for whoever sent the command: a copy, a plan as its steps' words."""
+        out = {k: v for k, v in record.items() if k != "plan"}
+        if "plan" in record:
+            out["steps"] = [s["text"] for s in record["plan"]]
+        return out
 
     def _drop_queue(self, state):
         for record in self.queue:
-            record["state"] = state
+            record.update(state=state, t_end=self.seconds())
+            for step in record.get("plan", []):
+                step["state"] = "not flown"
         self.queue = []
 
     def _interrupt(self, why):
@@ -282,8 +604,65 @@ class Console:
         self.parent.interrupt = True          # the flight's own loop sees it at its next frame and returns
 
     # ------------------------------------------------------------------------------------------------ the mission thread
+    # ------------------------------------------------------------------------------------------------ the target by hand
+    def _target_course(self):
+        """The way the target flies over the ground, deg clockwise from north; standing still: north."""
+        if len(self.target_track) > 1:
+            (_, a), (_, b) = self.target_track[0], self.target_track[-1]
+            if math.hypot(b[0] - a[0], b[1] - a[1]) > 0.3:
+                return math.degrees(math.atan2(b[0] - a[0], b[1] - a[1])) % 360
+        return 0.0
+
+    def _steer(self, params):
+        """The red player's hand on the target: a new course and a new speed, along its course (minus is backwards) and
+        across it, the two together inside the speed's limit. The first touch takes it off its circuit as it flies."""
+        P = self.parent
+        if getattr(P, "steer_target", None) is None or getattr(P, "target_current", None) is None:
+            raise Refused("this run has no target to steer")
+        for a, b in (("turn", "course"), ("faster", "speed")):
+            if a in params and b in params:
+                raise Refused(f"{a} or {b}, not both")
+        if not params:
+            raise Refused("say what changes: turn or course, faster or speed, side")
+        was = self.steer or {"course": self._target_course(), "speed": float(P.Controller_Target.PID.config.v_max), "side": 0.0}
+        course = float(params.get("course", was["course"] + params.get("turn", 0.0))) % 360
+        speed = float(params.get("speed", was["speed"] + params.get("faster", 0.0)))
+        side = float(params.get("side", was["side"]))
+        both, top = math.hypot(speed, side), self.limits["speed_max"]
+        if both > top:                            # the two together: the limit, the direction kept
+            speed, side = speed * top / both, side * top / both
+        if self.steer is None:
+            self.note("operator", "command", "The target is steered by hand (Reset target: back on its circuit)")
+        self.steer = {"course": course, "speed": speed, "side": side}
+        self._steer_apply()
+        return f"the target steers {course:03.0f} deg at {speed:g} m/s" + \
+            (f", {abs(side):g} m/s to its {'right' if side > 0 else 'left'}" if side else "")
+
+    def _steer_apply(self):
+        """The steered target's velocity, east and north; at the area's edge the part outwards is lost: it slides along."""
+        P, rad = self.parent, math.radians(self.steer["course"])
+        east = math.sin(rad) * self.steer["speed"] + math.cos(rad) * self.steer["side"]
+        north = math.cos(rad) * self.steer["speed"] - math.sin(rad) * self.steer["side"]
+        x, y = float(P.target_current[0]), float(P.target_current[1])
+        out = math.hypot(x, y)
+        if out > self.limits["area_radius_m"]:
+            outwards = (east * x + north * y) / out
+            if outwards > 0:
+                east, north = east - outwards * x / out, north - outwards * y / out
+        sent = (round(east, 2), round(north, 2))
+        if sent != self.steer_sent:
+            self.steer_sent = sent
+            P.steer_target(sent)
+
     def pump(self):
         """Every frame, by the experiment's thread (Experimentor.process_key): the now commands, and the track."""
+        target = getattr(self.parent, "target_current", None)
+        if target is not None:
+            now = self.clock()
+            self.target_track = [(t, p) for t, p in self.target_track if now - t <= 1.0] + [(now, [float(v) for v in target[:3]])]
+            with self.lock:
+                if self.steer is not None:
+                    self._steer_apply()
         position = getattr(self.parent, "position", None)
         if position is not None:
             now = self.clock()
@@ -314,16 +693,23 @@ class Console:
         return True
 
     def _finish(self, record, run):
+        flight = COMMANDS[record["name"]][1] == "flight"
+        if flight:
+            self.fell_short = None
         try:
             result = run()
+            with self.lock:               # ended: the flight came to its own end short of its goal (the target lost)
+                record["state"] = self.why_interrupted if flight and self.why_interrupted else \
+                    "ended" if flight and self.fell_short else "done"
+                record["result"] = self.fell_short if record["state"] == "ended" else result
+        except Refused as refusal:            # a rule, from where the drone is when the flight starts
             with self.lock:
-                flight = COMMANDS[record["name"]][1] == "flight"
-                record["state"] = self.why_interrupted if flight and self.why_interrupted else "done"
-                record["result"] = result
+                record["state"], record["result"] = "refused", refusal.reason
         except Exception as error:            # a flight that failed is said, the console goes on
             with self.lock:
                 record["state"], record["result"] = "failed", f"{type(error).__name__}: {error}"
-        if COMMANDS[record["name"]][1] == "flight" or record["state"] == "failed":
+        record["t_end"] = self.seconds()
+        if flight or record["state"] == "failed":
             self.note("system", "result", f"{record['text']}: {record['state']}" +
                       (f" ({record['result']})" if record["result"] else ""), command=record["id"], state=record["state"])
 
@@ -356,16 +742,98 @@ class Console:
             self._do_takeoff({})
 
     def _do_takeoff(self, params):
-        self.parent.MissionManager.ensure_mission_ready()
+        P = self.parent
+        if P.MissionManager.ensure_mission_ready() is False:
+            raise RuntimeError("the drone did not take off: it is not armed")
         self.airborne = True
+        up = float(self.cfg["defaults"]["takeoff_height_m"])      # the flight controller's own takeoff is lower: the rest is climbed
+        if not P.interrupt and up - float(P.position[2]) > float(P.config.tol_reach_dist_meters):
+            P.MissionManager.fly_to_point([float(P.position[0]), float(P.position[1]), up], max_duration=30.0)
 
     def _followed(self):
         planner = self.parent.MissionPlanner2D
         if planner.party:
             return "the target was held at the follow distance"
-        if getattr(planner, "too_close", False):
-            return "the drone came nearer than the minimum distance"
-        return "the target is lost" if planner.mission_failed else None
+        if self.parent.interrupt:
+            return None
+        self.fell_short = "the drone came nearer than the minimum distance" if getattr(planner, "too_close", False) \
+            else "the target is lost" if planner.mission_failed else "the follow ended before the target was held"
+        return self.fell_short
+
+    def _fly_to(self, aim):
+        """To a point, then hold there. It holds earlier if the target comes nearer than the follow's minimum distance
+        on the way (a flight that began nearer may leave, not close in)."""
+        P, point = self.parent, aim["point"]
+        gap, least = self._target_gap(P.position)
+        floor = least if gap is None else min(least, gap - 0.5)
+        near = {}
+
+        def too_near():
+            gap_now = self._target_gap(P.position)[0]
+            if gap_now is not None and gap_now < floor:
+                near["m"] = gap_now
+            return bool(near)
+
+        P.MissionManager.stop_all()
+        seconds = 20.0 + 2.0 * math.dist(P.position, point) / max(float(P.config.v_max), 0.2)
+        P.MissionManager.fly_to_point(point, max_duration=seconds, stop=too_near)
+        if P.interrupt:
+            return None
+        off = math.dist([float(v) for v in P.position[:3]], point)
+        if near:
+            self.fell_short = f"held {near['m']:.0f} m from the target, {off:.0f} m short of the point: the drone " \
+                              f"keeps {least:g} m from the target"
+        elif off > 2.0 * float(getattr(P.config, "tol_reach_dist_meters", 3.0)):
+            self.fell_short = f"the point was not reached in {seconds:.0f} s: {off:.0f} m off it"
+        return f"{off:.1f} m off the point"
+
+    def _do_go_to(self, params):
+        self._need_air()
+        return self._fly_to(self._aim("go_to", params, self._ghost()))       # from where the drone is now
+
+    def _do_move(self, params):
+        self._need_air()
+        return self._fly_to(self._aim("move", params, self._ghost()))
+
+    def _do_create_plan(self, params):
+        """The plan's steps in a row, each through the rules again from where the drone then is. Whatever ends a step
+        before its end ends the plan."""
+        P, record = self.parent, self.current
+        steps = record["plan"]
+        why = None
+        for step in steps:
+            if P.interrupt or P.should_be_closed:
+                break
+            with self.lock:
+                step.update(state="running", t=self.seconds())
+            self.note("system", "flight", f"Step {step['n']} of {len(steps)}: {step['text']}", command=record["id"])
+            self.fell_short, note = None, None
+            name, asked = (step["fly"]["name"], step["fly"]["params"]) if step["fly"] else (step["name"], step["params"])
+            try:
+                checked = self._params(name, asked, plan_step=True)
+                self._air(name, self._ghost())
+                step["result"] = getattr(self, "_do_" + name)(checked)
+                state = self.why_interrupted if P.interrupt and self.why_interrupted else \
+                    "ended" if self.fell_short else "done"
+                note = self.fell_short
+            except Refused as refusal:
+                state, note = "refused", refusal.reason
+            except Exception as error:
+                state, note = "failed", f"{type(error).__name__}: {error}"
+            with self.lock:
+                step.update(state=state, t_end=self.seconds(), note=note)
+            if state != "done":
+                why = f"step {step['n']} of {len(steps)} {state}" + (f": {note}" if note else "")
+                break
+            if self.airborne:
+                self._settle()
+        with self.lock:
+            for step in steps:
+                if step["state"] == "waiting":
+                    step["state"] = "not flown"
+        if why and not P.interrupt:
+            self.fell_short = why                     # the plan ended by itself, short of its end
+        return why or f"{len(steps)} steps flown"
 
     def _do_follow(self, params):
         self._need_air()
@@ -424,10 +892,14 @@ class Console:
         controller = self.parent.Controller_Target
         controller.PID.config.v_max = params["speed"]
         controller.update_config(controller.PID.config)
+        if self.steer is not None:                # steered by hand: its speed along its course
+            self.steer.update(speed=float(params["speed"]), side=0.0)
+            self._steer_apply()
 
     def _do_reset_target(self, params):
         if params.get("circuit"):
             self.parent.config.circuit_target = params["circuit"]
+        self.steer = self.steer_sent = None       # off the hand: back on its circuit
         self.parent.reset_target()
 
     def _do_camera_pitch(self, params):
@@ -463,8 +935,12 @@ class Console:
                 seen = {"x": round(float(target[0]), 1), "y": round(float(target[1]), 1),
                         "height": round(float(target[2]), 1),
                         "speed": round(float(controller.PID.config.v_max), 1) if controller is not None else None,
+                        "by_hand": self.steer is not None,      # a person steers it: no circuit
                         "circuit": getattr(config, "circuit_target", None),
                         "in_camera_view": getattr(P, "ROI", None) is not None}
+                if self.steer is not None:
+                    seen.update(speed=round(math.hypot(self.steer["speed"], self.steer["side"]), 1),
+                                course=round(self.steer["course"]) % 360, circuit=None)
                 if position is not None:
                     east, north = target[0] - position[0], target[1] - position[1]
                     seen.update(metres=round(math.dist([float(v) for v in target[:3]], [float(v) for v in position[:3]]), 1),
@@ -472,8 +948,15 @@ class Console:
             now = self.seconds()
             events = [{k: j[k] for k in ("t", "who", "kind", "text")} for j in self.journal
                       if j["kind"] not in ("chat", "plan") and j["t"] >= now - RECENT_S]
-            brief = lambda r: r and {"id": r["id"], "command": r["text"], "author": r["author"]}
-            return {"schema_version": 1, "seconds": now,
+            def brief(r):
+                out = r and {"id": r["id"], "command": r["text"], "author": r["author"]}
+                if r and "plan" in r:                 # a plan: which step it is at, and what is left
+                    at = next((s["n"] for s in r["plan"] if s["state"] == "running"), None)
+                    out["plan"] = {"steps": len(r["plan"]), "at_step": at,
+                                   "left": [s["text"] for s in r["plan"] if s["state"] == "waiting"]}
+                return out
+
+            return {"schema_version": 2, "seconds": now,
                     "run": "console" if self.live else "a fixed mission (flights are not commanded)",
                     "ending": bool(getattr(P, "should_be_closed", False)),
                     "doing": DOING[self.current["name"]] if self.current else
@@ -489,6 +972,7 @@ class Console:
                                                    not getattr(planner, "too_close", False)},
                     "camera": {"pitch": config.cam_pitch_deg, "fov": config.fov_deg},
                     "flying": brief(self.current), "waiting": [brief(r) for r in self.queue],
+                    "places": [{"name": HOME, "east": 0.0, "north": 0.0}] + self._places_list(),
                     "limits": self.limits, "circuits": list(CIRCUITS), "target_circuits": list(TARGET_CIRCUITS),
                     "last_minute": events[-RECENT_MAX:]}
 
@@ -500,8 +984,10 @@ class Console:
 
     def setup(self):
         """What does not change during a run."""
-        return {"catalog": catalog(), "limits": self.limits, "defaults": self.cfg["defaults"],
-                "anchor": self.cfg["anchor"], "circuits": list(CIRCUITS), "target_circuits": list(TARGET_CIRCUITS)}
+        engine = {"ROS2": "PX4", "Native": "native"}.get(getattr(getattr(self.parent, "Controller", None), "name", None), "point masses")
+        return {"catalog": catalog(self.limits), "limits": self.limits, "defaults": self.cfg["defaults"], "engine": engine,
+                "anchor": self.cfg["anchor"], "map": self.cfg.get("map", "photo"), "circuits": list(CIRCUITS), "target_circuits": list(TARGET_CIRCUITS),
+                "directions": list(DIRECTIONS), "plan_steps": list(PLAN_STEPS)}
 
 
 def install(app, console, agent=None):
@@ -527,7 +1013,15 @@ def install(app, console, agent=None):
 
     @app.route("/api/console/setup")
     def console_setup():
-        return jsonify(console.setup())
+        # feed: this run serves the simulator's own picture (/video_feed); the page's demo does not
+        # new_session: this run can start its session anew from the page (console_demo.py); a real run is one session
+        return jsonify(dict(console.setup(), feed="video_feed" in app.view_functions,
+                            new_session="console_new_session" in app.view_functions))
+
+    @app.route("/api/console/mission")
+    def console_mission():                    # each line of the operator and what came of it, as cards
+        import utils_console_mission
+        return jsonify(utils_console_mission.cards(console, agent))
 
     @app.route("/api/console/read")
     def console_read():                       # word for word what the agent is given

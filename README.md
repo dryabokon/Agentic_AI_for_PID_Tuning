@@ -2,7 +2,7 @@
 
 **A drone follows a moving target by camera, from a distance. An AI agent tunes its controller between flights.**
 
-<sub>D. Ryabokon · Institute of Information Technologies and Systems, NAS of Ukraine · [paper](paper/paper.pdf) · [slides](slides.html)</sub>
+<sub>D. Ryabokon · Institute of Information Technologies and Systems, NAS of Ukraine · [paper](paper/paper.pdf) · [slides](slides.html) · [slides: agentic control](slides_control.html)</sub>
 
 ---
 
@@ -90,10 +90,26 @@ Needs Docker (the SITL environment) and Python 3.10+.
 | Summary and lap table of a run | `cd src && python utils_experiment_analysis.py ../shared_runs/` |
 | Plots of a run: path, errors, gains | `python utils_experiment_analysis.py ../shared_runs/ --scientific` |
 | Convergence across runs | `python utils_experiment_analysis.py ../shared_runs/ --convergence --exp-min 104 --exp-max 108` |
-| The tests (no Docker): the follow distance, the console's rules | `cd src && python -m unittest discover -s tests` |
+| Operator console: one drone commanded live by buttons, a typed or spoken line, or a terminal | `./run_experiment.sh --mission console`, then `http://localhost:8509/console` |
+| The console's own server: a session is started from the page on a chosen engine: point masses (no flight, the rules and the dialogue), native (the experiment on its own controller), PX4 (the experiment on PX4 SITL in Docker, image `sitlserver`) | `cd src && python console_demo.py`, then `http://localhost:8509/console` |
+| The tests (no Docker): the follow distance, the console's rules, plans and Mission cards | `cd src && python -m unittest discover -s tests` |
 
 All runs, logs and plots: [`shared_runs/`](shared_runs/).
 </details>
+
+---
+
+## Agentic control: a task by a line
+
+A typed or spoken line becomes a plan, and the console flies it.
+
+- **One catalog.** A button, the agent and a terminal send the same commands; the rules that refuse are code, not the model. A parameter's limits are declared in its catalog entry: the rule refuses by them and the agent's tool states them ([`src/utils_console.py`](src/utils_console.py)).
+- **An agent is a prompt and a list of tools.** `Agent(console, prompt_path=PROMPT, tools=TOOLS)`: its instructions are a text file ([`src/agents/agent_console.md`](src/agents/agent_console.md)), its tools are the catalog's commands named.
+- **The agent plans, the console flies.** "Fly to A, find the target and follow it, then come home and land" is one `create_plan`: checked whole before it starts, flown step by step, each step checked again when its turn comes. No model call in flight ([`src/utils_console_agent.py`](src/utils_console_agent.py)).
+- **Every step is shown.** The Mission panel: the line, the calls it became, a row a step, why a step ended early ([`src/utils_console_mission.py`](src/utils_console_mission.py)).
+- **STOP is code.** It never waits for a model.
+
+A flight to a point keeps the follow's minimum distance from the target too: it is refused if it would pass nearer, and holds if the target comes that near on the way.
 
 ---
 

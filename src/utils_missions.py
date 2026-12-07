@@ -62,7 +62,11 @@ class MissionManager():
             time.sleep(1.0)
             attempts -= 1
 
-        self.parent.Controller.takeoff()
+        # PX4 climbs by its own AUTO.TAKEOFF mode once armed (to its MIS_TAKEOFF_ALT). The takeoff command is not sent to it:
+        # its altitude is above sea level, so the 2.5 m it carried was under the ground, PX4 answered 'Already higher than
+        # takeoff altitude' and stayed down until the takeoff's 30 s ran out.
+        if self.parent.Controller.name != 'ROS2':
+            self.parent.Controller.takeoff()
 
         return
     # ----------------------------------------------------------------------------------------------------------------------
@@ -224,6 +228,18 @@ class MissionManager():
             time.sleep(0.01)
             self.parent.HB.do_heartbeat()
             self.grab_and_process()
+            self.parent.MissionPlanner3D.callback_mission()
+        return
+    # ----------------------------------------------------------------------------------------------------------------------
+    def fly_to_point(self, point, max_duration=30.0, stop=None):
+        # to a point (the experiment's own metres), then hold there: the operator console's go_to and move, and a
+        # plan's steps. stop() is the console's rule of the flight: when it says True the flight ends where it is.
+        self.parent.MissionPlanner3D.activate(self.parent.MissionPlanner3D.mode_hang_at_position, mission_min_duration=3.0, mission_max_duration=max_duration, mission_target_static=numpy.array(point, dtype=float))
+        while not self.parent.MissionPlanner3D.is_complete() and not self.parent.interrupt and not (stop is not None and stop()):
+            time.sleep(0.01)
+            self.parent.HB.do_heartbeat()
+            self.grab_and_process()
+            self.parent.process_key(None)
             self.parent.MissionPlanner3D.callback_mission()
         return
     # ----------------------------------------------------------------------------------------------------------------------

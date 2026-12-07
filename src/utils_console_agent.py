@@ -12,13 +12,23 @@ do is decided in code, not by the model:
     a read (read_state)             answered at once; every line also carries the same read, so a question needs no call
     a refusal                       goes back to the model with the allowed alternative and is said in the chat
 
+A task of several steps is one command, create_plan: the model writes the steps, the console checks them whole and
+flies them; the model is not called while a plan is flown.
+
 The dialogue is written into the console's journal (kind "chat" / "plan"), so the page shows it and the run keeps it.
+Each line of the operator is also kept as a turn (the line, the model calls, the commands it became): the page's
+Mission panel is drawn of them (utils_console_mission.py).
+An agent is made of three things named where it is made, Agent(console, prompt_path=PROMPT, tools=TOOLS): the
+console it commands, its instructions (a text file, agents/agent_console.md) and the names of the catalog's commands it
+may call (all of them but the red player's, unless fewer are named). A tool's description, its parameters and their
+limits are not written here: tools() builds them of the catalog and the console's limits.
 With no key or no `anthropic` package the agent is off, says why, and the console works by its buttons.
 The model is injected (Agent(console, client=...)), so the tests script it (src/tests/test_console_agent.py).
 """
 import json
 import threading
 import time
+from pathlib import Path
 
 import utils_console
 
@@ -26,55 +36,36 @@ STOP_WORDS = {"stop", "cancel", "hold", "halt", "стоп", "отмена", "с�
 MAX_STEPS = 6            # model calls in one turn
 MAX_TEXT = 1000          # characters of one operator line
 KINDS = {"number": {"type": "number"}, "integer": {"type": "integer"}, "bool": {"type": "boolean"},
+         "text": {"type": "string"}, "place": {"type": "string"},
          "circuit": {"type": "string", "enum": list(utils_console.CIRCUITS)},
-         "target_circuit": {"type": "string", "enum": list(utils_console.TARGET_CIRCUITS)}}
+         "target_circuit": {"type": "string", "enum": list(utils_console.TARGET_CIRCUITS)},
+         "direction": {"type": "string", "enum": list(utils_console.DIRECTIONS)},
+         "steps": {"type": "array", "items": {"type": "object", "properties": {
+             "name": {"type": "string", "enum": list(utils_console.PLAN_STEPS) + ["repeat"]},
+             "params": {"type": "object"}}, "required": ["name"]}}}
 
-SYSTEM = """You are the operator's assistant at a console that commands one simulated drone in a civil research \
-simulation: it takes off, follows a simulated target drone by its camera from a distance, flies figures, holds, \
-returns and lands. The \
-operator types or speaks short lines, often informal, in any language (a spoken line may carry recognition mistakes: \
-read it by its sense); answer in the operator's language, in one or two short sentences, plain text without markdown.
-
-Your tools are the console's commands and read_state. Every user message ends with the console's current state, exactly \
-what read_state returns: what the drone is doing, where it is (x east and y north of the start point, height up, in \
-metres; headings and bearings are degrees clockwise from north), the target (where it is, how far, on which bearing, \
-whether the camera sees it), the follow (lap, the follow distance and the minimum, held, too_close, lost), the flight \
-being flown and the flights waiting, the \
-limits, the last minute's events.
-
-How this console works:
-- Call the tools for what the operator asked. Never ask the operator to confirm: a command is sent at once and the \
-console's rules check it. A tool result tells you what happened: accepted, or refused by a rule.
-- The drone flies one flight at a time. A new flight command replaces the one being flown. Steps in a row (fly a \
-square, then come home and land) are several tool calls in one reply: the first as it is, each later one with then=true, \
-so that it waits for its turn. Without then=true only the last would be flown.
-- follow, run_laps and fly_circuit take off by themselves when the drone is on the ground: do not send takeoff first.
-- follow keeps the target in the camera's frame from the follow distance, until it has been held there for the hold \
-time or is lost; the drone backs away when the target is nearer, and a lap fails when it comes nearer than the \
-minimum distance. The drone never flies up to the target. run_laps does it several times: before \
-each lap the console puts the target ahead of the drone. fly_circuit flies a figure (the state lists them) of a radius \
-in metres, from where the drone is.
-- hold stops what is flown and empties the queue. The speeds, the camera's tilt and the target's commands are done at \
-once, whatever is flown.
-- When a rule refuses a command, say why in a few words. If the refusal carries an allowed alternative (`instead`), \
-call the command with it and say in your answer what was sent instead of what was asked.
-- For a question, answer from the newest state and its numbers; call read_state only when you need it fresher. An \
-earlier state in this conversation is the past. What the state does not hold (a battery, the weather, what the camera \
-shows besides the target) the console does not know: say so, never guess. Never compute positions yourself.
-- If the request is unclear or names something that does not exist, ask one short question.
-- After the tools have run, confirm in one short sentence. Do not repeat the numbers of what was sent."""
+PROMPT = Path(__file__).resolve().parent / "agents" / "agent_console.md"      # the agent's instructions
+TOOLS = tuple(entry["name"] for entry in utils_console.catalog() if not entry.get("player"))    # all but the red player's
 
 
-def tools():
-    """The catalog as the model's tools: one per command, its parameters typed from their kinds."""
+def tools(names=TOOLS, limits=None):
+    """The catalog as the model's tools: one per command named, its parameters typed from their kinds and, with the
+    console's limits, bounded as the rules bound them."""
+    catalog = {entry["name"]: entry for entry in utils_console.catalog(limits)}
     out = []
-    for entry in utils_console.catalog():
+    for name in names:
+        entry = catalog.get(name)
+        if entry is None or entry.get("player"):  # the red player's own (the target by hand): never the agent's
+            raise ValueError(f"{name} is not a command an agent may be given: there are {', '.join(TOOLS)}")
         properties, required = {}, []
         for param in entry["params"]:
             properties[param["name"]] = dict(KINDS[param["kind"]], description=param["help"])
+            if "min" in param:                    # what the rule allows: the model sees it before it asks
+                properties[param["name"]].update(minimum=param["min"], maximum=param["max"],
+                                                 description=f"{param['help']} ({param['min']:g} to {param['max']:g} {param['unit']})")
             if param["required"]:
                 required.append(param["name"])
-        note = {"read": " (only reads: changes nothing)", "now": " (done at once)",
+        note = {"read": " (only reads: changes nothing)", "now": " (done at once)", "set": " (done at once)",
                 "flight": " (a flight: replaces the one being flown, unless then=true)"}[entry["kind"]]
         out.append({"name": entry["name"], "description": entry["title"] + note,
                     "input_schema": {"type": "object", "properties": properties, "required": required,
@@ -99,8 +90,12 @@ def make_client():
 
 
 class Agent:
-    def __init__(self, console, client=None, background=True):
+    definitions = staticmethod(tools)
+
+    def __init__(self, console, client=None, background=True, prompt_path=PROMPT, tools=TOOLS):
+        """prompt_path: the instructions, a text file. tools: the names of the catalog's commands this agent may call."""
         self.console = console
+        self.system = Path(prompt_path).read_text(encoding="utf-8").strip()
         self.cfg = dict({"enabled": True, "model": "claude-opus-5-5", "effort": "low", "max_tokens": 8000},
                         **console.cfg.get("agent", {}))
         self.background = background      # False: a turn runs in the caller's thread (tests)
@@ -110,8 +105,10 @@ class Agent:
         self.status = "idle"              # idle / thinking
         self.history = []
         self.stopped = None               # why the answer being written must send nothing (STOP was pressed)
-        self.tools = tools()
+        self.tools = self.definitions(tools, console.limits)
+        self.allowed = {tool["name"] for tool in self.tools}
         self.calls = []                   # every model call: seconds, stop reason, what was asked, tokens
+        self.turns = []                   # a line of the operator each: what was answered and which commands it became
         console.on_stop = self.stop
 
     # ----------------------------------------------------------------------------------------------- what the page reads
@@ -122,6 +119,30 @@ class Agent:
             if self.tried and self.client is None:
                 return {"status": "off", "why": self.why}
             return {"status": self.status, "model": self.cfg["model"], "calls": len(self.calls)}
+
+    def turns_all(self):
+        """The turns as data, for the Mission panel."""
+        with self.lock:
+            return [dict(turn, said=list(turn["said"]), calls=list(turn["calls"]), tools=[dict(t) for t in turn["tools"]])
+                    for turn in self.turns]
+
+    def _turn_new(self, text):
+        turn = {"id": len(self.turns), "order": self.console.order(), "t": self.console.seconds(), "text": text,
+                "seconds": None, "said": [],
+                "calls": [], "tools": []}
+        self.turns.append(turn)
+        return turn
+
+    def _turn_end(self):
+        turn = self.turns[-1]
+        if turn["seconds"] is None:
+            turn["seconds"] = round(self.console.seconds() - turn["t"], 1)
+
+    def _say(self, words):
+        """The agent's words: into the chat and into the turn being answered."""
+        self.console.say("agent", words)
+        if self.turns:
+            self.turns[-1]["said"].append(words)
 
     # ----------------------------------------------------------------------------------------------- the operator's side
     def say(self, text):
@@ -134,8 +155,12 @@ class Agent:
         with self.lock:
             if text.lower().strip(" .!") in STOP_WORDS:          # a stop never waits for the model
                 self.console.say("operator", text)
-                self.console.command("hold", {}, "operator")
+                turn = self._turn_new(text) if self.status != "thinking" else None
+                record = self.console.command("hold", {}, "operator")
                 self.console.say("agent", "Holding: what was flown is stopped, the queue is empty.")
+                if turn:                                         # a card of its own: the word, the hold, no model
+                    turn.update(seconds=0.0, said=["Holding: what was flown is stopped, the queue is empty."],
+                                tools=[{"name": "hold", "params": {}, "record": record["id"]}])
                 if self.status != "thinking":                    # the model hears of it with the next line
                     self._user([{"type": "text", "text": text + "\n\n(The console held the drone at once on this "
                                                                 "word, without asking you.)"}])
@@ -144,6 +169,7 @@ class Agent:
             if self.status == "thinking":
                 raise utils_console.Refused("the agent is still answering the previous line")
             self.console.say("operator", text)
+            self._turn_new(text)
             self._user([{"type": "text", "text": text + "\n\n" + self._state()}])
             self.status, self.stopped = "thinking", None
         if self.background:
@@ -179,7 +205,7 @@ class Agent:
 
     def _ask_model(self, messages):
         return self.client.beta.messages.create(
-            model=self.cfg["model"], max_tokens=self.cfg["max_tokens"], tools=self.tools, system=SYSTEM,
+            model=self.cfg["model"], max_tokens=self.cfg["max_tokens"], tools=self.tools, system=self.system,
             messages=messages, output_config={"effort": self.cfg["effort"]}, cache_control={"type": "ephemeral"},
             # a request the model's safety classifiers decline is answered by the fallback model in the same call
             betas=["server-side-fallback-2026-07-01"], fallbacks="default")
@@ -200,28 +226,32 @@ class Agent:
                                        "asks": [b.name for b in calls],
                                        "tokens_in": getattr(usage, "input_tokens", None),
                                        "tokens_out": getattr(usage, "output_tokens", None)})
+                    self.turns[-1]["calls"].append(self.calls[-1])
                     self.console.note("agent", "model", f"model call: {self.calls[-1]['seconds']} s, "
                                       f"{response.stop_reason}" + (f", asks {', '.join(self.calls[-1]['asks'])}" if calls else ""))
                     if response.stop_reason == "refusal" or not content:
                         self.history.pop()                    # the unanswered line: as if it was never sent
                         self._repair()
-                        self.console.say("agent", "I cannot help with that request.")
+                        self._say("I cannot help with that request.")
+                        self._turn_end()
                         self.status = "idle"
                         return
                     self.history.append({"role": "assistant", "content": content})      # whole: thinking blocks too
                     said = " ".join(b.text.strip() for b in content if b.type == "text" and b.text.strip())
                     if said:
-                        self.console.say("agent", said)
+                        self._say(said)
                     if not calls or response.stop_reason != "tool_use":
                         if response.stop_reason == "max_tokens":
-                            self.console.say("agent", "(the answer was cut short)")
+                            self._say("(the answer was cut short)")
                             self._repair()
+                        self._turn_end()
                         self.status = "idle"
                         return
                     self._handle(calls)
             with self.lock:
-                self.console.say("agent", "I stop here: too many steps for one request. Ask again in smaller parts.")
+                self._say("I stop here: too many steps for one request. Ask again in smaller parts.")
                 self._repair()
+                self._turn_end()
                 self.status = "idle"
         except Exception as error:                            # the network, the key, the service: the console goes on
             with self.lock:
@@ -231,8 +261,8 @@ class Agent:
                     why = "the API does not accept the key (401): put a valid ANTHROPIC_API_KEY into .env"
                 else:
                     why = f"{type(error).__name__}: {str(error)[:200]}"
-                self.console.say("agent", f"The agent could not answer: {why}. The console's own controls work as "
-                                          "before.")
+                self._say(f"The agent could not answer: {why}. The console's own controls work as before.")
+                self._turn_end()
                 self.status = "idle"
 
     def _repair(self):
@@ -250,19 +280,33 @@ class Agent:
         results, sent, refused = [], [], []
         for call in calls:
             name, params = call.name, call.input if isinstance(call.input, dict) else {}
+            tool = {"name": name, "params": params, "record": None}
+            self.turns[-1]["tools"].append(tool)
+            if name not in self.allowed:                       # not one of this agent's tools: nothing is sent
+                results.append({"type": "tool_result", "tool_use_id": call.id, "is_error": True,
+                                "content": f"there is no tool {name}: you have {', '.join(sorted(self.allowed))}"})
+                continue
             if name in utils_console.READS:
+                tool["read"] = True
                 results.append({"type": "tool_result", "tool_use_id": call.id,
                                 "content": json.dumps(self.console.read_state(), ensure_ascii=False)})
                 continue
             if self.stopped:                                   # STOP came first: nothing of this answer is sent
+                tool["blocked"] = f"{self.stopped} while the agent was answering: not sent"
                 results.append({"type": "tool_result", "tool_use_id": call.id, "is_error": True,
                                 "content": f"{self.stopped} while you were answering: nothing was sent. The drone "
                                            "holds; wait for the operator's next line."})
                 continue
             record = self.console.command(name, params, "agent")
+            tool["record"] = record["id"]
             results.append({"type": "tool_result", "tool_use_id": call.id, "is_error": record["state"] == "refused",
-                            "content": json.dumps({k: record.get(k) for k in ("state", "text", "instead")})})
-            (refused if record["state"] == "refused" else sent).append(record["text"])
+                            "content": json.dumps({k: record[k] for k in ("state", "text", "instead", "says", "steps")
+                                                   if record.get(k) is not None or k == "state"}, ensure_ascii=False)})
+            if record["state"] == "refused":
+                refused.append(f"{name}: {record['text']}")
+            else:                                              # a plan: its steps, as the console read them
+                sent.append(record["text"] + (": " + "; ".join(f"{n + 1}) {words}" for n, words in enumerate(record["steps"]))
+                                              if record.get("steps") else ""))
         if refused:                                            # the operator hears of a refusal from the rule itself
             self.console.say("agent", "Refused: " + " · ".join(refused))
         if sent:

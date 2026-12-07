@@ -64,11 +64,38 @@ class AgentTests(unittest.TestCase):
 
     def test_the_tools_are_exactly_the_catalog(self):
         agent = self.agent()
-        self.assertEqual([t["name"] for t in agent.tools], [entry["name"] for entry in utils_console.catalog()])
+        self.assertEqual([t["name"] for t in agent.tools],       # but the red player's own: the target by hand
+                         [entry["name"] for entry in utils_console.catalog() if not entry.get("player")])
+        self.assertNotIn("target", [t["name"] for t in agent.tools])
         for tool in agent.tools:
             self.assertFalse(tool["input_schema"]["additionalProperties"])
         self.assertIn("then", next(t for t in agent.tools if t["name"] == "follow")["input_schema"]["properties"])
         self.assertNotIn("then", next(t for t in agent.tools if t["name"] == "hold")["input_schema"]["properties"])
+
+    def test_a_tool_says_the_limits_the_rule_refuses_by(self):
+        speed = next(t for t in self.agent().tools if t["name"] == "set_speed")["input_schema"]["properties"]["speed"]
+        limits = self.console.limits
+        self.assertEqual((speed["minimum"], speed["maximum"]), (limits["speed_min"], limits["speed_max"]))
+        self.assertIn("(0.2 to 20 m/s)", speed["description"])
+        for entry in utils_console.catalog(limits):             # each bound told is the bound the rule refuses by
+            alone = sum(1 for param in entry["params"] if param["required"]) == 1      # nothing else is needed
+            for param in entry["params"]:
+                if "min" in param and param["required"] and alone:
+                    record = self.console.command(entry["name"], {param["name"]: param["max"] + 1}, "operator")
+                    self.assertEqual(record["state"], "refused", entry["name"])
+                    self.assertEqual(record["instead"][param["name"]], param["max"])
+
+    def test_an_agent_is_made_of_a_prompt_file_and_the_tools_named(self):
+        agent = utils_console_agent.Agent(self.console, client=Model(reply(call("a", "takeoff")), reply(text("No."))),
+                                          background=False, prompt_path=utils_console_agent.PROMPT,
+                                          tools=("read_state", "hold", "follow"))
+        self.assertEqual([t["name"] for t in agent.tools], ["read_state", "hold", "follow"])
+        self.assertTrue(agent.system.startswith("You are the operator's assistant at a console"))
+        agent.say("take off")                                   # a tool it was not given: nothing is sent
+        self.assertEqual(self.console.records, [])
+        self.assertEqual(agent.client.sent[0]["system"], agent.system)
+        with self.assertRaises(ValueError):                     # the red player's own is nobody's tool
+            utils_console_agent.Agent(self.console, tools=("target",))
 
     def test_a_line_becomes_commands_sent_at_once_through_the_rules(self):
         agent = self.agent(reply(call("a", "fly_circuit", name="square", radius=40),

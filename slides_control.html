@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Агентне керування дроном</title>
+<style>
+  :root {
+    --bg: #f4f4f2;
+    --stage: #ffffff;
+    --ink: #1c1c1c;
+    --muted: #6b6b6b;
+    --accent: #1f5fbf;
+    --line: #dcdcd8;
+    --soft: #f1f1ef;
+    --warn: #c8551b;
+    --panel: #111111;
+    --mark: #f2b90c;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif; overflow: hidden; }
+
+  /* 16:9 stage, scaled to fit the window */
+  #stage { position: absolute; left: 50%; top: 50%; width: 1600px; height: 900px;
+    transform-origin: center center; background: var(--stage);
+    box-shadow: 0 2px 24px rgba(0,0,0,.08); overflow: hidden; }
+
+  .slide { position: absolute; inset: 0; padding: 100px 100px 80px; display: none;
+    flex-direction: column; }
+  .slide.active { display: flex; }
+
+  h1 { font-size: 76px; font-weight: 700; line-height: 1.1; letter-spacing: -0.5px; }
+  h2 { font-size: 52px; font-weight: 700; margin-bottom: 28px; }
+  .lead { font-size: 38px; line-height: 1.35; }
+  .muted { color: var(--muted); }
+  code, pre { font-family: Consolas, "Cascadia Mono", "Courier New", monospace; }
+
+  /* title and closing slides */
+  .center { justify-content: center; }
+  .title .lead { margin-top: 36px; max-width: 1250px; }
+  .byline { margin-top: 70px; font-size: 24px; color: var(--muted); }
+  .bar { width: 120px; height: 8px; background: var(--accent); margin-bottom: 40px; }
+  .subtitle { font-size: 40px; font-weight: 400; color: var(--muted); margin-top: 18px; }
+
+  /* bullet slides */
+  ul.points { list-style: none; margin-top: 10px; }
+  ul.points li { font-size: 34px; line-height: 1.3; padding: 16px 0 16px 40px; position: relative;
+    border-bottom: 1px solid var(--line); }
+  ul.points li::before { content: ""; position: absolute; left: 0; top: 34px; width: 14px; height: 14px;
+    background: var(--muted); }
+  ul.points .sub { display: block; font-size: 26px; color: var(--muted); margin-top: 6px; }
+  ul.points li:last-child { border-bottom: none; }
+
+  /* from a line to a flight */
+  .flow { display: flex; align-items: stretch; gap: 14px; margin-top: 20px; }
+  .step { flex: 1; background: var(--soft); border-top: 6px solid var(--accent); border-radius: 0 0 10px 10px;
+    padding: 22px 22px 26px; }
+  .step b { display: block; font-size: 30px; margin-bottom: 10px; }
+  .step span { display: block; font-size: 22px; line-height: 1.35; color: var(--muted); }
+  .flow i { align-self: center; font-style: normal; font-size: 34px; color: var(--muted); }
+  .takeaways { display: flex; gap: 40px; margin-top: 44px; }
+  .takeaways div { flex: 1; border-top: 2px solid var(--line); padding-top: 16px; }
+  .takeaways b { display: block; font-size: 30px; line-height: 1.2; }
+  .takeaways span { display: block; font-size: 22px; color: var(--muted); margin-top: 8px; line-height: 1.35; }
+
+  /* code slides: the code, and the project's files with the one shown marked */
+  .code-slide { padding-right: 520px; }
+  .code-slide h2 { font-size: 44px; margin-bottom: 20px; }
+  pre.code { font-size: 22px; line-height: 1.45; color: #2a2a2a; white-space: pre; }
+  pre.code .c { color: #5c7a5c; }
+  pre.code .s { color: var(--warn); }
+  pre.code .k { color: var(--accent); }
+  pre.wrap { white-space: pre-wrap; font-size: 23px; }
+  pre.wrap + pre.wrap { margin-top: 18px; }
+  .cap { font-size: 22px; color: var(--muted); line-height: 1.35; margin-top: auto; padding-top: 16px; }
+  .tree { position: absolute; right: 0; top: 0; bottom: 0; width: 460px; background: var(--panel);
+    padding: 90px 36px 0; z-index: 2; }
+  .tree pre { font-size: 18px; line-height: 1.5; color: #d8d8d2; }
+  .tree mark { background: var(--mark); color: #111; padding: 1px 4px; }
+
+  /* tables */
+  table.cmp { width: 100%; border-collapse: collapse; font-size: 26px; }
+  table.cmp th { font-size: 20px; font-weight: 600; color: var(--muted); text-align: left;
+    padding: 0 14px 14px; border-bottom: 2px solid var(--line); }
+  table.cmp td { padding: 18px 14px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.3; }
+  table.cmp td:first-child { font-weight: 700; white-space: nowrap; }
+  table.trace td { font-family: Consolas, "Cascadia Mono", monospace; font-size: 24px; padding: 12px 14px; }
+  table.trace .ok { color: var(--accent); }
+  .said { font-size: 30px; line-height: 1.35; margin-bottom: 14px; }
+  .sent { font-family: Consolas, "Cascadia Mono", monospace; font-size: 20px; background: var(--soft);
+    border-radius: 8px; padding: 12px 18px; margin-bottom: 18px; }
+  .outcomes { display: flex; gap: 30px; margin-top: 30px; }
+  .outcomes div { flex: 1; border-top: 2px solid var(--line); padding-top: 14px; }
+  .outcomes b { display: block; font-size: 24px; }
+  .outcomes code { display: block; font-size: 19px; color: var(--muted); margin-top: 8px; line-height: 1.4; }
+  .outcomes .bad code { color: var(--warn); }
+  .note { font-size: 20px; color: var(--muted); margin-top: 16px; }
+
+  /* the red player */
+  .two { flex: 1; display: flex; gap: 70px; align-items: flex-start; }
+  .two > div:first-child { flex: 1.5; }
+  .keys { flex: 1; display: grid; grid-template-columns: auto 1fr; gap: 18px 22px; align-items: center;
+    margin-top: 26px; }
+  .keys kbd { font-family: Consolas, monospace; font-size: 28px; font-weight: 700; background: var(--panel);
+    color: var(--mark); border-radius: 8px; padding: 10px 18px; text-align: center; }
+  .keys span { font-size: 26px; color: var(--muted); }
+
+  /* demo */
+  .shot { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+    border: 2px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 28px; text-align: center;
+    line-height: 1.5; overflow: hidden; }
+  .shot img { width: 100%; height: 100%; object-fit: contain; }
+  .run { font-family: Consolas, monospace; font-size: 24px; background: var(--panel); color: #f1f1ef;
+    border-radius: 8px; padding: 14px 22px; margin-top: 22px; }
+  .lines { display: flex; gap: 30px; margin-top: 22px; }
+  .lines div { flex: 1; font-size: 24px; line-height: 1.35; }
+  .lines span { display: block; font-size: 20px; color: var(--muted); margin-top: 4px; }
+
+  /* why it matters */
+  .statement { font-size: 40px; line-height: 1.35; margin-bottom: 40px; }
+  .value { display: grid; grid-template-columns: 1fr 1fr; gap: 34px 70px; }
+  .value div { border-top: 2px solid var(--line); padding-top: 16px; }
+  .value b { display: block; font-size: 34px; }
+  .value span { display: block; font-size: 25px; color: var(--muted); margin-top: 8px; line-height: 1.35; }
+  .next-line { margin-top: auto; font-size: 26px; color: var(--muted); }
+
+  /* running header */
+  #header { position: absolute; left: 0; right: 0; top: 0; height: 56px; padding: 0 100px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--line); font-size: 18px; color: var(--muted); z-index: 1; }
+  #header b { color: var(--ink); font-weight: 600; }
+  #stage.on-title #header, #stage.on-title #pageno { display: none; }
+  #pageno { position: absolute; right: 100px; bottom: 30px; font-size: 20px; color: var(--muted); z-index: 3; }
+  #stage.on-code #pageno { right: 36px; color: #8a8a84; }
+
+  /* chrome */
+  #progress { position: fixed; left: 0; bottom: 0; height: 4px; background: var(--accent);
+    transition: width .2s; }
+  #hint { position: fixed; left: 18px; bottom: 12px; font-size: 13px; color: var(--muted); opacity: .7; }
+  body.fs #hint { display: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="pageno"></div>
+  <header id="header">
+    <span><b>Агентне керування дроном:</b> завдання одним рядком</span>
+    <span>Д. Рябоконь</span>
+  </header>
+
+  <!-- 1 · Title -->
+  <section class="slide title center">
+    <div class="bar"></div>
+    <h1>Агентне керування дроном</h1>
+    <p class="subtitle">Завдання одним рядком</p>
+    <p class="lead">Оператор каже, що зробити. Агент складає план.<br>Код перевіряє план, і консоль його летить.</p>
+    <p class="byline">Д. Рябоконь · Інститут інформаційних технологій та систем НАН України</p>
+  </section>
+
+  <!-- 2 · Problem -->
+  <section class="slide">
+    <h2>Проблематика</h2>
+    <ul class="points">
+      <li>LLM добре міркує і планує, але відповідає за секунди
+        <span class="sub">контур керування дроном працює за мілісекунди: модель не може бути всередині нього</span></li>
+      <li>Оператор хоче дати завдання одним рядком
+        <span class="sub">«лети до точки A, знайди ціль і тримайся за нею, потім додому і сідай»</span></li>
+      <li>Інструментів замало: потрібні межі, які модель не може обійти
+        <span class="sub">каталог команд · правила в коді · виконавець, який летить без моделі</span></li>
+      <li>Хто перевіряє план? Що, якщо модель помилилась? Як зупинити миттєво?</li>
+    </ul>
+  </section>
+
+  <!-- 3 · From a line to a flight -->
+  <section class="slide">
+    <h2>Від рядка до польоту</h2>
+    <div class="flow">
+      <div class="step"><b>Оператор</b><span>Рядок текстом або голосом, будь-якою мовою</span></div><i>→</i>
+      <div class="step"><b>Агент</b><span>Один виклик <code>create_plan</code> з кроками по порядку</span></div><i>→</i>
+      <div class="step"><b>Перевірка</b><span>Увесь план програється на «привиді» дрона до старту</span></div><i>→</i>
+      <div class="step"><b>Політ</b><span>Крок за кроком; кожен крок перевіряється ще раз</span></div><i>→</i>
+      <div class="step"><b>Mission</b><span>Картка: рядок, виклики, рядок на кожен крок</span></div>
+    </div>
+    <div class="takeaways">
+      <div><b>Жодного виклику моделі в польоті</b><span>План летить код консолі, а не LLM</span></div>
+      <div><b>Крок закінчився раніше?</b><span>План зупиняється там і сам не відновлюється</span></div>
+      <div><b>Змінити план</b><span>Новий <code>create_plan</code> з кроками, що лишилися</span></div>
+    </div>
+  </section>
+
+  <!-- 4 · One catalog -->
+  <section class="slide code-slide">
+    <h2>Один каталог для всіх</h2>
+<pre class="code"><span class="c"># name -&gt; (title, kind, {parameter: (kind, required, help[, bounds])})</span>
+COMMANDS = {
+    <span class="s">"takeoff"</span>: ("Take off and hold", "flight", {}),
+    <span class="s">"follow"</span>: ("Follow the target by the camera at the follow distance,"
+               " until it has been held there or is lost", "flight", {}),
+    <span class="s">"go_to"</span>: ("Fly to a point and hold there", "flight", {
+        "place": ("place", False, "a named place"),
+        "east": ("number", False, "metres east of the start point"),
+        "north": ("number", False, "metres north of the start point")}),
+    <span class="s">"create_plan"</span>: ("Fly a plan: several commands in a row, checked whole"
+                    " before it starts, flown step by step", "flight", {
+        "steps": ("steps", True, "the commands in order")}),
+    <span class="s">"hold"</span>: ("Stop what is flown, empty the queue and hold", "now", {}),
+    <span class="s">"set_speed"</span>: ("Set the drone's top speed", "now", {
+        "speed": ("number", True, "metres per second",
+                  ("speed_min", "speed_max", "m/s"))}),
+}</pre>
+    <p class="cap">Кнопка, агент і термінал надсилають ті самі команди. Межі параметра записані тут само: за ними відмовляє правило, і їх бачить модель (скорочено)</p>
+    <div class="tree"><pre>├── run_experiment.sh
+├── shared_runs
+└── src
+    ├── agents
+    │   └── agent_console.md
+    ├── configs
+    │   ├── config_air.py
+    │   └── console.json
+    ├── templates
+    │   └── console.html
+    ├── tests
+    │   ├── fake_experiment.py
+    │   ├── test_console.py
+    │   ├── test_console_agent.py
+    │   ├── test_console_plan.py
+    │   └── test_no_intercept.py
+    ├── console_demo.py
+    ├── main_experiment.py
+    ├── <mark>utils_console.py</mark>
+    ├── utils_console_agent.py
+    ├── utils_console_mission.py
+    └── utils_missions.py</pre></div>
+  </section>
+
+  <!-- 5 · The catalog as the model's tools -->
+  <section class="slide code-slide">
+    <h2>Каталог стає інструментами моделі</h2>
+<pre class="code"><span class="k">def</span> tools(names=TOOLS, limits=None):
+    catalog = {e["name"]: e <span class="k">for</span> e <span class="k">in</span> utils_console.catalog(limits)}
+    out = []
+    <span class="k">for</span> name <span class="k">in</span> names:
+        entry = catalog[name]
+        properties, required = {}, []
+        <span class="k">for</span> param <span class="k">in</span> entry["params"]:
+            spec = dict(KINDS[param["kind"]], description=param["help"])
+            <span class="k">if</span> "min" <span class="k">in</span> param:   <span class="c"># what the rule allows</span>
+                spec.update(minimum=param["min"], maximum=param["max"])
+            properties[param["name"]] = spec
+            <span class="k">if</span> param["required"]:
+                required.append(param["name"])
+        out.append({"name": name, "description": entry["title"] + note,
+                    "input_schema": {"type": "object", "properties": properties,
+                                     "required": required}})
+    <span class="k">return</span> out</pre>
+    <p class="cap">Опис інструмента не пишеться окремо: він будується з каталогу (скорочено).<br>agent = Agent(console, prompt_path=PROMPT, tools=TOOLS)</p>
+    <div class="tree"><pre>├── run_experiment.sh
+├── shared_runs
+└── src
+    ├── agents
+    │   └── agent_console.md
+    ├── configs
+    │   ├── config_air.py
+    │   └── console.json
+    ├── templates
+    │   └── console.html
+    ├── tests
+    │   ├── fake_experiment.py
+    │   ├── test_console.py
+    │   ├── test_console_agent.py
+    │   ├── test_console_plan.py
+    │   └── test_no_intercept.py
+    ├── console_demo.py
+    ├── main_experiment.py
+    ├── utils_console.py
+    ├── <mark>utils_console_agent.py</mark>
+    ├── utils_console_mission.py
+    └── utils_missions.py</pre></div>
+  </section>
+
+  <!-- 6 · The instructions -->
+  <section class="slide code-slide">
+    <h2>Інструкції для агента</h2>
+<pre class="code wrap">- Call the tools for what the operator asked. Never ask the operator to confirm: a command is sent at once and the console's rules check it. A tool result tells you what happened: accepted, or refused by a rule.</pre>
+<pre class="code wrap">- A task of several steps (fly to A, then follow the target, then come home and land) is ONE create_plan with the steps in order, each {name, params}: the console checks the whole plan before it starts and flies it step by step without asking you again.</pre>
+<pre class="code wrap">- When a rule refuses a command, say why in a few words. If the refusal carries an allowed alternative (`instead`), call the command with it and say in your answer what was sent instead of what was asked.</pre>
+    <p class="cap">Фрагмент agents/agent_console.md. Кожен рядок оператора закінчується поточним станом консолі: те саме, що повертає read_state</p>
+    <div class="tree"><pre>├── run_experiment.sh
+├── shared_runs
+└── src
+    ├── agents
+    │   └── <mark>agent_console.md</mark>
+    ├── configs
+    │   ├── config_air.py
+    │   └── console.json
+    ├── templates
+    │   └── console.html
+    ├── tests
+    │   ├── fake_experiment.py
+    │   ├── test_console.py
+    │   ├── test_console_agent.py
+    │   ├── test_console_plan.py
+    │   └── test_no_intercept.py
+    ├── console_demo.py
+    ├── main_experiment.py
+    ├── utils_console.py
+    ├── utils_console_agent.py
+    ├── utils_console_mission.py
+    └── utils_missions.py</pre></div>
+  </section>
+
+  <!-- 7 · The rules are code -->
+  <section class="slide code-slide">
+    <h2>Правила — це код: відмова з причиною</h2>
+<pre class="code"><span class="k">class</span> Refused(Exception):
+    <span class="c">"""A rule said no: why, and the parameters that would be allowed."""</span>
+    <span class="k">def</span> __init__(self, reason, instead=None):
+        super().__init__(reason)
+        self.reason, self.instead = reason, instead
+
+<span class="c"># go_to / move: where the flight ends (Console._aim)</span>
+out = math.hypot(point[0], point[1])
+<span class="k">if</span> out &gt; lim["area_radius_m"]:
+    <span class="k">raise</span> Refused(f"that is {out:.0f} m from the start point: "
+                  f"the area ends at {lim['area_radius_m']:g} m",
+                  instead=edge <span class="k">or</span> None)
+self._clear_of_target(pos <span class="k">if</span> known <span class="k">else</span> None, point)</pre>
+    <p class="cap">set_speed(speed=50) → відмова «outside 0.2 to 20 m/s» → агент надсилає set_speed(speed=20) і каже про це операторові.<br>Політ до точки не проходить ближче до цілі, ніж мінімальна дистанція супроводу</p>
+    <div class="tree"><pre>├── run_experiment.sh
+├── shared_runs
+└── src
+    ├── agents
+    │   └── agent_console.md
+    ├── configs
+    │   ├── config_air.py
+    │   └── console.json
+    ├── templates
+    │   └── console.html
+    ├── tests
+    │   ├── fake_experiment.py
+    │   ├── test_console.py
+    │   ├── test_console_agent.py
+    │   ├── test_console_plan.py
+    │   └── test_no_intercept.py
+    ├── console_demo.py
+    ├── main_experiment.py
+    ├── <mark>utils_console.py</mark>
+    ├── utils_console_agent.py
+    ├── utils_console_mission.py
+    └── utils_missions.py</pre></div>
+  </section>
+
+  <!-- 8 · STOP -->
+  <section class="slide code-slide">
+    <h2>STOP не чекає на модель</h2>
+<pre class="code">STOP_WORDS = {"stop", "cancel", "hold", "halt", "стоп", "отмена",
+              "стой", "замри", "стій", "зупинись"}
+
+<span class="k">def</span> say(self, text):
+    <span class="c">"""The operator's line: a new turn of the model.
+    A stop word holds by code, with no model call."""</span>
+    ...
+    <span class="k">if</span> text.lower().strip(" .!") <span class="k">in</span> STOP_WORDS:
+        self.console.say("operator", text)
+        record = self.console.command("hold", {}, "operator")
+        <span class="k">return</span>
+
+<span class="c"># STOP came while the model was answering: nothing of this answer is sent</span>
+<span class="k">if</span> self.stopped:
+    tool["blocked"] = (f"{self.stopped} while the agent "
+                       "was answering: not sent")</pre>
+    <p class="cap">Слово «стоп» і кнопка STOP виконує код. Якщо STOP прийшов, поки модель відповідає, її команди не надсилаються</p>
+    <div class="tree"><pre>├── run_experiment.sh
+├── shared_runs
+└── src
+    ├── agents
+    │   └── agent_console.md
+    ├── configs
+    │   ├── config_air.py
+    │   └── console.json
+    ├── templates
+    │   └── console.html
+    ├── tests
+    │   ├── fake_experiment.py
+    │   ├── test_console.py
+    │   ├── test_console_agent.py
+    │   ├── test_console_plan.py
+    │   └── test_no_intercept.py
+    ├── console_demo.py
+    ├── main_experiment.py
+    ├── utils_console.py
+    ├── <mark>utils_console_agent.py</mark>
+    ├── utils_console_mission.py
+    └── utils_missions.py</pre></div>
+  </section>
+
+  <!-- 9 · A plan, step by step -->
+  <section class="slide">
+    <h2>Кожен крок видно: панель Mission</h2>
+    <p class="said">«лети в точку A, знайди ціль і тримайся за нею, потім додому і сідай»</p>
+    <p class="sent">Sent: create_plan(4 steps): 1) go_to(place=A): flies to A; 2) follow(); 3) return_home(); 4) land()</p>
+    <table class="cmp trace">
+      <tr><th>Крок</th><th>Виклик каталогу</th><th>Стан</th><th>Що зроблено</th></tr>
+      <tr><td>1</td><td>go_to(place=A)</td><td class="ok">done</td><td>flies to A</td></tr>
+      <tr><td>2</td><td>follow()</td><td class="ok">done</td><td></td></tr>
+      <tr><td>3</td><td>return_home()</td><td class="ok">done</td><td></td></tr>
+      <tr><td>4</td><td>land()</td><td class="ok">done</td><td></td></tr>
+    </table>
+    <div class="outcomes">
+      <div><b>У польоті</b><code>running: step 1 of 4</code></div>
+      <div class="bad"><b>Оператор зупинив</b><code>create_plan(4 steps) stopped: at step 1 of 4</code></div>
+      <div class="bad"><b>Ціль загублено</b><code>create_plan(4 steps) ended: step 2 of 4 ended: the target is lost</code></div>
+    </div>
+    <p class="note">Рядки з тестів src/tests/test_console_mission.py: модель за сценарієм, симульований експеримент, без платних викликів</p>
+  </section>
+
+  <!-- 10 · Engines -->
+  <section class="slide">
+    <h2>Один пульт, три рушії</h2>
+    <table class="cmp">
+      <tr><th>Рушій</th><th>Що летить</th><th>Що потрібно</th><th>Для чого</th></tr>
+      <tr><td>point masses</td><td>Точкові маси дрона і цілі</td><td>Нічого</td><td>Правила і діалог, без польоту</td></tr>
+      <tr><td>native</td><td>Сам експеримент на власному кінематичному контролері: сцена, камера, PID</td><td>OpenGL</td><td>Супровід цілі по камері</td></tr>
+      <tr><td>PX4</td><td>Експеримент на PX4 SITL у Docker</td><td>Docker, образ sitlserver</td><td>Справжній контролер польоту</td></tr>
+    </table>
+    <div class="takeaways">
+      <div><b>Вибір при старті сесії</b><span>Рушій обирають на сторінці; адреса сторінки лишається одна</span></div>
+      <div><b>Агент не змінюється</b><span>Каталог, правила і плани однакові на всіх трьох рушіях</span></div>
+      <div><b>Тести без Docker</b><span>64 тести на точкових масах: правила, плани, картки Mission</span></div>
+    </div>
+  </section>
+
+  <!-- 11 · The red player -->
+  <section class="slide">
+    <h2>Гра за «червоних»: ціль у руках людини</h2>
+    <div class="two">
+      <div>
+        <ul class="points">
+          <li>Людина веде ціль з клавіатури: курс, швидкість, зупинка</li>
+          <li>Команда <code>target</code> є в каталозі, але позначена як player
+            <span class="sub">агент цього інструмента не отримує</span></li>
+          <li>Ціль не виходить за коло зони
+            <span class="sub">на краю вона ковзає вздовж межі</span></li>
+          <li>На карті: вектор швидкості цілі та коло обмежень</li>
+        </ul>
+      </div>
+      <div class="keys">
+        <kbd>W / S</kbd><span>швидше, повільніше</span>
+        <kbd>A / D</kbd><span>курс ліворуч, праворуч</span>
+        <kbd>X</kbd><span>зупинити ціль</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 12 · Demo -->
+  <section class="slide">
+    <h2>Жива демонстрація</h2>
+    <div class="shot">[скріншот або запис консолі: карта, панель Mission, рядок агента]</div>
+    <p class="run">cd src &amp;&amp; python console_demo.py &nbsp; → &nbsp; http://localhost:8509/console</p>
+    <div class="lines">
+      <div>«лети до A, потім тримайся за ціллю»<span>один create_plan, кроки на панелі Mission</span></div>
+      <div>«швидкість 50»<span>відмова правила і дозволена заміна</span></div>
+      <div>«стоп»<span>утримання без виклику моделі</span></div>
+    </div>
+  </section>
+
+  <!-- 13 · Why it matters -->
+  <section class="slide">
+    <h2>Що це дає</h2>
+    <p class="statement"><b>Модель пропонує. Вирішує код.</b></p>
+    <div class="value">
+      <div><b>Безпека не в промпті</b><span>Мінімальну дистанцію до цілі, межі зони, висоти і швидкості перевіряє консоль</span></div>
+      <div><b>Модель не в контурі</b><span>Агент планує до старту; в польоті викликів моделі немає</span></div>
+      <div><b>Усе пояснюване</b><span>Рядок, виклики, кожен крок і причина, чому він закінчився</span></div>
+      <div><b>Вписується в наявне</b><span>PID і PX4 лишаються як є; змінюється лише те, хто ставить завдання</span></div>
+    </div>
+    <p class="next-line">Далі: польоти за правилом супроводу · налаштування PID на PX4 · справжні дрони</p>
+  </section>
+
+  <!-- 14 · Thank you -->
+  <section class="slide title center">
+    <div class="bar"></div>
+    <h1>Дякуємо ;)</h1>
+    <p class="byline">Д. Рябоконь<br>github.com/dryabokon/Agentic_AI_for_PID_Tuning</p>
+  </section>
+
+</div>
+
+<div id="progress"></div>
+<div id="hint">← → navigate · F fullscreen</div>
+
+<script>
+  const stage = document.getElementById('stage');
+  const slides = [...document.querySelectorAll('.slide')];
+  let i = 0;
+
+  function fit() {
+    const s = Math.min(innerWidth / 1600, innerHeight / 900);
+    stage.style.transform = `translate(-50%, -50%) scale(${s})`;
+  }
+
+  function show(n) {
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((el, k) => el.classList.toggle('active', k === i));
+    stage.classList.toggle('on-title', slides[i].classList.contains('title'));
+    stage.classList.toggle('on-code', slides[i].classList.contains('code-slide'));
+    document.getElementById('pageno').textContent = i + 1;
+    document.getElementById('progress').style.width = `${(i + 1) / slides.length * 100}%`;
+    try { history.replaceState(null, '', '#' + (i + 1)); } catch (e) {}
+  }
+
+  document.addEventListener('keydown', e => {
+    if (['ArrowRight', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); show(i + 1); }
+    else if (['ArrowLeft', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); show(i - 1); }
+    else if (e.key === 'Home') show(0);
+    else if (e.key === 'End') show(slides.length - 1);
+    else if (e.key === 'f' || e.key === 'F') {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+    }
+  });
+  document.addEventListener('fullscreenchange', () =>
+    document.body.classList.toggle('fs', !!document.fullscreenElement));
+
+  addEventListener('resize', fit);
+  fit();
+  show((parseInt(location.hash.slice(1)) || 1) - 1);
+</script>
+</body>
+</html>
