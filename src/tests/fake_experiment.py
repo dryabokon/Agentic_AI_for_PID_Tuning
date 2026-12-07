@@ -1,0 +1,153 @@
+"""A stand-in for utils_experiment_ops.Experimentor: the surface the operator console touches, with a point-mass
+drone and target instead of PX4 and OpenGL. For the console's tests and for console_demo.py (the page without Docker).
+It proves the console's rules and the dialogue, not the flight: the real loops live in utils_missions.py.
+"""
+import math
+import time
+from types import SimpleNamespace
+
+DT = 0.05                # seconds of simulated time a frame
+
+
+class FakeExperiment:
+    def __init__(self, realtime=False):
+        self.realtime = realtime              # True: a frame takes DT of the wall clock (the demo)
+        self.config = SimpleNamespace(v_max=7.5, cam_pitch_deg=0, fov_deg=50, circuit_target="clover")
+        self.position, self.yaws = [0.0, 0.0, 0.0], [0.0]
+        self.target_current, self.target_angle = [100.0, 120.0, 12.0], 0.0
+        self.ROI, self.ROIs = None, []
+        self.interrupt = self.console_mode = self.should_be_closed = self.do_follow_me = False
+        self.folder_output_current_experiment = None
+        self.calls = []                       # what the console asked of the experiment, in order
+        self.frames = 0
+        self.UI = None
+        self.HB = SimpleNamespace(do_heartbeat=lambda: None)
+        self.Grabber_SITL = SimpleNamespace(cam_pitch_deg=0)
+        self.queue = []                       # the points the flight controller still has to fly
+        self.Controller = SimpleNamespace(update_config=lambda config: self.calls.append("controller.update_config"),
+                                          get_mission_state=lambda: {"queue_positions": len(self.queue)})
+        target_config = SimpleNamespace(v_max=3.0)
+        self.Controller_Target = SimpleNamespace(PID=SimpleNamespace(config=target_config),
+                                                 update_config=lambda config: self.calls.append("target.update_config"))
+        self.PathPlanner = SimpleNamespace(stop=lambda: self.calls.append("path.stop"))
+        self.MissionPlanner2D = SimpleNamespace(mode=None, party=False, mission_failed=False,
+                                                PID=SimpleNamespace(current_lap_id=0),
+                                                update_config=lambda config: None, deactivate=self._deactivate)
+        self.MissionManager = FakeMissions(self)
+
+    def _deactivate(self):
+        self.MissionPlanner2D.mode = None
+        self.calls.append("planner.deactivate")
+
+    def process_key(self, key):
+        self.Console.pump()
+
+    def reset_target(self, target_xyz=None, rotate_deg=0.0):
+        self.calls.append(f"reset_target({self.config.circuit_target})")
+        self.target_current = list(target_xyz) if target_xyz is not None else [100.0, 120.0, 12.0]
+        self.target_angle = 0.0
+
+    # the simulated world: one frame
+    def frame(self):
+        self.frames += 1
+        if self.realtime:
+            time.sleep(DT)
+        speed = self.Controller_Target.PID.config.v_max
+        self.target_angle += speed * DT / 120.0             # the target flies a circle of 120 m
+        self.target_current = [100.0 + 120.0 * math.sin(self.target_angle), 120.0 * math.cos(self.target_angle), 12.0]
+        east, north = self.target_current[0] - self.position[0], self.target_current[1] - self.position[1]
+        off = math.atan2(north, east) - self.yaws[-1]
+        seen = self.position[2] > 1.0 and abs(math.atan2(math.sin(off), math.cos(off))) < math.radians(self.config.fov_deg / 2)
+        self.ROI = [300, 220, 340, 260] if seen else None
+        if self.frames > 2_000_000:
+            raise RuntimeError("the simulated flight does not end")
+
+    def fly_to(self, point, speed):
+        """One frame towards a point; True when it is reached."""
+        delta = [point[i] - self.position[i] for i in range(3)]
+        left = math.sqrt(sum(d * d for d in delta))
+        if math.hypot(delta[0], delta[1]) > 0.5:
+            self.yaws.append(math.atan2(delta[1], delta[0]))
+        step = speed * DT
+        if left <= step:
+            self.position = [float(v) for v in point]
+            return True
+        self.position = [self.position[i] + delta[i] / left * step for i in range(3)]
+        return False
+
+
+class FakeMissions:
+    def __init__(self, parent):
+        self.parent, self.last_image = parent, None
+
+    def grab_and_process(self, time_idle=None):
+        self.parent.frame()
+
+    def ensure_mission_ready(self):                         # not interrupted, as the real takeoff
+        P = self.parent
+        P.calls.append("takeoff")
+        top = [P.position[0], P.position[1], 10.0]
+        while not P.fly_to(top, 3.0):
+            self.grab_and_process()
+        return True
+
+    def stop_all(self):
+        self.parent.calls.append("stop_all")
+        self.parent.queue = []
+
+    def fly_laps(self, n_teleport_cycles=0, final_lap=True):
+        P = self.parent
+        P.calls.append(f"fly_laps({n_teleport_cycles}, final_lap={final_lap})")
+        P.do_follow_me = True
+        n = n_teleport_cycles
+        while n >= (0 if final_lap else 1) and not P.should_be_closed and not P.interrupt:
+            if n > 0:
+                yaw = P.yaws[-1]
+                P.reset_target((P.position[0] + 60 * math.cos(yaw), P.position[1] + 60 * math.sin(yaw), 12.0))
+                P.MissionPlanner2D.PID.current_lap_id = 1 + n_teleport_cycles - n
+                P.MissionPlanner2D.party = P.MissionPlanner2D.mission_failed = False
+            self.cycle_fly_follow()
+            n -= 1
+
+    def cycle_fly_follow(self):
+        P, planner = self.parent, self.parent.MissionPlanner2D
+        planner.mode = "follow_target_air"
+        fixed = list(P.target_current)                      # a lap's target stands still: the laps end
+        while not planner.mission_failed and not planner.party and not P.should_be_closed and not P.interrupt:
+            self.grab_and_process()
+            P.process_key(None)
+            aim = fixed if P.MissionPlanner2D.PID.current_lap_id else P.target_current
+            if math.dist(aim, P.position) < 3.0 or P.fly_to(aim, P.config.v_max):
+                planner.party = True
+
+    def set_mission_by_name(self, mission_name, R, n_laps, dynamic_orientation=False, orientation_bias_deg=90, Z=None):
+        P = self.parent
+        P.calls.append(f"set_mission_by_name({mission_name}, R={R:g}, n_laps={n_laps})")
+        corners = {"triangle": 3, "square": 4, "rect": 4, "star": 5, "hexagon": 6}.get(mission_name, 8)
+        x, y, z = P.position
+        ring = [[x + R * math.cos(2 * math.pi * k / corners) - R, y + R * math.sin(2 * math.pi * k / corners), z]
+                for k in range(corners + 1)]
+        P.queue = ring * n_laps
+        return len(P.queue)
+
+    def cycle_fly_circuit(self):
+        P = self.parent
+        while not P.should_be_closed and not P.interrupt and P.queue:
+            self.grab_and_process()
+            P.process_key(None)
+            if P.fly_to(P.queue[0], P.config.v_max):
+                P.queue.pop(0)
+
+    def fly_home(self):
+        P = self.parent
+        P.calls.append("fly_home")
+        while not P.interrupt and not P.fly_to([0.0, 0.0, P.position[2]], P.config.v_max):
+            self.grab_and_process()
+
+    def fly_land(self):                                     # not interrupted, as the real landing
+        P = self.parent
+        P.calls.append("fly_land")
+        while not P.fly_to([P.position[0], P.position[1], 0.0], 1.5):
+            self.grab_and_process()
+        if not P.console_mode:
+            P.should_be_closed = True

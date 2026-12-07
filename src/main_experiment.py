@@ -19,8 +19,12 @@ exp_id = tools_IO.get_sub_folder_from_folder(folder_runs)[-1]
 # ----------------------------------------------------------------------------------------------------------------------
 if __name__ == '__main__':
 
+    sys.argv = sys.argv[:1]               # the arguments were the experiment's config (above); the PID's parser knows none of them
     E = utils_experiment_ops.Experimentor(folder_runs, config, PID_params_follow_me.pid_params())
-    E.MissionManager.run_mission_follow_me(n_teleport_cycles=10)
+    if config.mission == 'console':       # --mission console: the operator console leads the flight (page: /console)
+        E.MissionManager.run_mission_console()
+    else:
+        E.MissionManager.run_mission_follow_me(n_teleport_cycles=10)
     E.close_experiment()
     E.construct_report()
 

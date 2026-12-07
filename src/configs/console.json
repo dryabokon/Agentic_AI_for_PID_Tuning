@@ -1,0 +1,17 @@
+{
+  "description": "The operator console (src/utils_console.py): one drone commanded live by the page's buttons, a typed or spoken line (an agent) or a terminal, all through the same commands. Positions are the experiment's own metres: x east, y north of the start point, height up.",
+  "anchor": {"lat": 50.1018283, "lon": 14.2563505, "ground_hae": 406.75,
+             "note": "where the start point (0, 0) lies on the globe for the Cesium page; the flight itself knows no globe"},
+  "limits": {
+    "speed_min": 0.2,
+    "speed_max": 20.0,
+    "radius_min_m": 5.0,
+    "radius_max_m": 300.0,
+    "laps_max": 20,
+    "camera_pitch_min_deg": -90,
+    "camera_pitch_max_deg": 45,
+    "queue_max": 8
+  },
+  "defaults": {"circuit_radius_m": 50.0, "circuit_laps": 1},
+  "agent": {"enabled": true, "model": "claude-opus-5-5", "effort": "low", "max_tokens": 8000}
+}

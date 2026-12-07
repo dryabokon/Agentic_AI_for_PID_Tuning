@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Console</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The operator console's page (src/utils_console.py). It draws what GET /api/console says and sends what the operator
+     asks through POST /api/console/command, the entry the agent uses too; it computes no flight of its own.
+     A typed or spoken line goes to POST /api/console/chat (the agent). Voice is the browser's speech recognition
+     (Chrome, Edge): the server knows no voice. The map is CesiumJS: Google's 3D tiles with a Cesium ion token
+     (CESIUM_ION_TOKEN in .env, or asked once and kept in this browser), OpenStreetMap on a flat globe without one.
+     Served as it is (no template engine): __TOKEN__ is the only thing replaced. -->
+<script src="https://cdn.jsdelivr.net/npm/cesium@1.121.0/Build/Cesium/Cesium.js"></script>
+<link href="https://cdn.jsdelivr.net/npm/cesium@1.121.0/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+<style>
+  :root { --bg:#f4f5f7; --panel:#ffffff; --line:#d9dde3; --text:#1c2430; --muted:#6b7686; --button:#1c2430; --button-text:#fff;
+          --stop:#f5b301; --stop-text:#1c2430; --no:#b3261e; --agent:#0b57d0; --overlay:rgba(255,255,255,.92); }
+  :root[data-theme=dark] { --bg:#11151b; --panel:#181d25; --line:#2a313c; --text:#e6eaf0; --muted:#8b96a8; --button:#e6eaf0; --button-text:#11151b;
+          --stop:#f5b301; --stop-text:#11151b; --no:#ff8a80; --agent:#8ab4f8; --overlay:rgba(24,29,37,.92); }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 13px/1.4 system-ui, "Segoe UI", sans-serif; color: var(--text); background: var(--bg); display: flex; flex-direction: column; overflow: hidden; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.on { background: var(--button); color: var(--button-text); border-color: var(--button); }
+  input, select, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  #top { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
+  #top b { font-size: 14px; } #clock { color: var(--muted); margin-right: auto; }
+  .stop { background: var(--stop) !important; color: var(--stop-text) !important; border-color: var(--stop) !important; font-weight: 700; }
+  #main { flex: 1; display: flex; min-height: 0; }
+  #scene { flex: 1; position: relative; min-width: 0; }
+  #cesium { position: absolute; inset: 0; }
+  #feed { position: absolute; left: 10px; bottom: 30px; width: 34%; max-width: 520px; border: 1px solid var(--line); border-radius: 6px; z-index: 2; display: none; }
+  #bar, #ask { position: absolute; background: var(--overlay); border-radius: 8px; z-index: 3; }
+  #bar { bottom: 34px; left: 50%; transform: translateX(-50%); max-width: 70%; padding: 9px 14px; display: none; }
+  #bar.no { color: var(--no); }
+  #ask { top: 38%; left: 50%; transform: translate(-50%, -50%); padding: 16px; max-width: 430px; display: none; }
+  #ask input { width: 100%; margin: 8px 0; }
+  #side { width: 400px; flex: none; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  #side section { padding: 9px 14px; border-bottom: 1px solid var(--line); flex: none; }
+  #status { display: grid; grid-template-columns: 58px 1fr; gap: 2px 8px; }
+  #status span { color: var(--muted); }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  .row:first-child { margin-top: 0; }
+  .row label { color: var(--muted); width: 52px; }
+  .row input[type=number] { width: 62px; }
+  #talk { flex: 1; overflow-y: auto; padding: 8px 14px; min-height: 0; }
+  #talk:empty::after { content: "Type or say a line below: take off and follow the target · fly a square of 40 m, then come home and land · where is the target? · stop"; color: var(--muted); }
+  #talk div { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #talk .t { color: var(--muted); font-size: 11px; margin-right: 6px; }
+  #talk .operator { font-weight: 600; }
+  #talk .agent { color: var(--agent); }
+  #talk .plan, #talk .command, #talk .flight, #talk .result, #talk .session { color: var(--muted); }
+  #talk .refused, #talk .failed { color: var(--no); }
+  #sayRow { display: flex; gap: 6px; padding: 9px 14px; border-top: 1px solid var(--line); align-items: flex-end; flex: none; }
+  #say { flex: 1; resize: none; height: 32px; }
+  #sayRow.hearing #say { font-size: 20px; min-height: 64px; border-color: var(--no); }
+  #mic[data-state=on] { border-color: var(--no); color: var(--no); }
+  #mic[data-state=heard] { background: var(--no); color: #fff; border-color: var(--no); }
+  #agentNote { color: var(--muted); font-size: 11.5px; padding: 0 14px 6px; flex: none; }
+  .cesium-viewer-bottom { z-index: 1; }
+</style></head>
+<body>
+<div id="top">
+  <b>Console</b><span id="clock">connecting…</span>
+  <span>view:</span>
+  <button data-view="overview" title="the whole scene from above and aside; drag turns, right drag moves, the wheel zooms, W A S D Q E fly">Overview</button>
+  <button data-view="top" title="straight down">Top</button>
+  <button data-view="chase" title="behind the drone, following it">Chase</button>
+  <button data-view="onboard" title="from the drone's camera: its place, heading, tilt and field of view">Onboard</button>
+  <button id="feedBtn" title="the experiment's own picture (OpenGL): the camera with the detection, the plan view">GL picture</button>
+  <button id="theme" title="light / dark">◐</button>
+  <button id="stopTop" class="stop" title="hold: stops what is flown and empties the queue; no model, no question">STOP</button>
+</div>
+<div id="main">
+  <div id="scene">
+    <div id="cesium"></div>
+    <img id="feed" alt="">
+    <div id="bar"></div>
+    <div id="ask">
+      <b>Cesium ion token</b>
+      <div>The 3D tiles (Google Photorealistic) need one. It stays in this browser. Without it the map is OpenStreetMap on a flat globe.</div>
+      <input id="tokenInput" placeholder="token" autocomplete="off">
+      <div class="row"><button id="tokenSave" class="on">Use it</button><button id="tokenSkip">Without tiles</button></div>
+    </div>
+  </div>
+  <div id="side">
+    <section><div id="status"></div></section>
+    <section id="controls">
+      <div class="row"><label>flight</label>
+        <button data-cmd="takeoff">Take off</button><button data-cmd="follow">Follow</button>
+        <button data-cmd="return_home">Home</button><button data-cmd="land">Land</button></div>
+      <div class="row"><label>laps</label><input id="laps" type="number" min="1" value="3"><button id="lapsGo">Pursue by laps</button></div>
+      <div class="row"><label>figure</label><select id="circuit"></select>
+        <input id="radius" type="number" min="1" title="radius, m"><span>m ×</span><input id="circuitLaps" type="number" min="1" value="1" title="laps"><button id="circuitGo">Fly</button></div>
+      <div class="row"><label>speed</label><input id="speed" type="number" step="0.5" title="the drone's top speed, m/s"><button id="speedGo">Drone</button>
+        <input id="targetSpeed" type="number" step="0.5" title="the target's speed, m/s"><button id="targetSpeedGo">Target</button>
+        <button data-cmd="reset_target" title="the target back at its start">Reset target</button></div>
+      <div class="row"><label>session</label><button data-cmd="end_session" title="land and end: the run's report is written">Land and end</button>
+        <button id="stop" class="stop">STOP</button></div>
+    </section>
+    <div id="talk"></div>
+    <div id="agentNote"></div>
+    <div id="sayRow">
+      <button id="mic" data-state="off" title="voice">🎤</button>
+      <button id="lang" title="the language spoken: a click takes the next"></button>
+      <textarea id="say" maxlength="1000" placeholder="a line for the agent: typed, or spoken (hold the space key)"></textarea>
+      <button id="sayGo" class="on">Send</button>
+    </div>
+  </div>
+</div>
+<script>
+const G = Cesium, $ = id => document.getElementById(id);
+const KEY = "cesium-ion-token";
+const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+               set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }};
+let token = __TOKEN__ || store.get(KEY);
+let SETUP = null, viewer = null, state = null, journalSize = 0, ground = 0, view = "overview";
+const M_LAT = 111320.0; let M_LON = M_LAT;
+const now = {drone: null, target: null}, trail = {drone: [], target: []};      // positions as drawn (Cartesian3)
+
+function theme(value) { document.documentElement.dataset.theme = value; store.set("console-theme", value); }
+theme(store.get("console-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+$("theme").onclick = () => theme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.text || res.statusText);
+  return data;
+}
+function bar(text, kind) {
+  const el = $("bar");
+  el.textContent = text; el.className = kind || ""; el.style.display = text ? "block" : "none";
+  clearTimeout(bar.timer); if (text) bar.timer = setTimeout(() => bar(""), 6000);
+}
+// x east, y north of the start point, height up (metres) -> a point of the globe
+const E = p => G.Cartesian3.fromDegrees(SETUP.anchor.lon + p[0] / M_LON, SETUP.anchor.lat + p[1] / M_LAT, ground + (p[2] || 0));
+
+// ---------------------------------------------------------------- commands
+async function send(name, params) {
+  try {
+    const got = await api("/api/console/command", {name, params: params || {}, author: "operator"});
+    if (got.state === "refused") bar("Refused: " + got.text, "no");
+  } catch (e) { bar(String(e.message || e), "no"); }
+  poll();
+}
+const num = id => { const v = parseFloat($(id).value); return isFinite(v) ? v : undefined; };
+document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => { b.blur(); send(b.dataset.cmd); });
+$("stop").onclick = $("stopTop").onclick = e => { e.target.blur(); send("hold"); };
+$("lapsGo").onclick = () => send("run_laps", {laps: num("laps")});
+$("circuitGo").onclick = () => send("fly_circuit", {name: $("circuit").value, radius: num("radius"), laps: num("circuitLaps")});
+$("speedGo").onclick = () => send("set_speed", {speed: num("speed")});
+$("targetSpeedGo").onclick = () => send("set_target_speed", {speed: num("targetSpeed")});
+
+// ---------------------------------------------------------------- the chat line and voice
+async function say() {
+  const text = $("say").value.trim();
+  if (!text) return;
+  heard = ""; $("say").value = ""; sayFit();
+  if (ear) { try { ear.abort(); } catch (e) {} }
+  try { await api("/api/console/chat", {text}); } catch (e) { $("say").value = text; bar(String(e.message || e), "no"); }
+  poll();
+}
+$("sayGo").onclick = say;
+$("say").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); say(); } });
+// voice: the browser's speech recognition writes into the line while the microphone is on; switching it off sends the
+// phrase at once. The space key is a radio's button: held while speaking, let go and the phrase goes (a tap leaves the
+// microphone on, the next tap sends). Esc drops the phrase.
+let ear = null, hearing = false, heard = "", closing = null, micFault = "";
+const langs = ["ru-RU", "en-US", "uk-UA"];
+let lang = store.get("console-lang") || langs[0];
+function langShow() { $("lang").textContent = lang.slice(0, 2); }
+$("lang").onclick = () => { lang = langs[(langs.indexOf(lang) + 1) % langs.length]; store.set("console-lang", lang); langShow();
+  if (ear) { try { ear.abort(); } catch (e) {} } };
+langShow();
+function sayFit() {
+  const box = $("say");
+  $("sayRow").classList.toggle("hearing", hearing);
+  box.style.height = "";
+  if (hearing) box.style.height = Math.min(box.scrollHeight + 2, 220) + "px";
+}
+function micSays(stateName, text) { $("mic").dataset.state = stateName; $("mic").title = "voice: hold the space key and speak, let go: the phrase is sent; or click, speak, click again; Esc drops it · " + text; }
+function micClose() {            // the last words are waited for (the browser gives them when it stops), then the line goes
+  hearing = false;
+  const done = () => { if (!closing) return; clearTimeout(closing); closing = null; if ($("say").value.trim()) say(); else sayFit(); listen(); };
+  closing = setTimeout(done, 1500); micClose.done = done;
+  if (ear) { try { ear.stop(); } catch (e) { done(); } } else done();
+}
+function micDrop() {
+  if (closing) { clearTimeout(closing); closing = null; }
+  hearing = false; heard = ""; $("say").value = ""; sayFit(); listen();
+  bar("The phrase is dropped: nothing was sent");
+}
+function listen() {
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Speech) { $("mic").disabled = true; $("mic").title = "this browser has no speech recognition (Chrome and Edge have)"; return; }
+  sayFit();
+  if (!hearing) { if (ear) { const old = ear; ear = null; try { old.abort(); } catch (e) {} } micSays("off", "off"); return; }
+  if (ear) return;
+  if (!window.isSecureContext) { hearing = false; sayFit(); micSays("off", "a microphone needs http://localhost or https, not this address"); bar("Mic: open the page as http://localhost:8509/console", "no"); return; }
+  ear = new Speech();
+  ear.lang = lang; ear.continuous = true; ear.interimResults = true;
+  ear.onresult = e => {
+    let live = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) heard = (heard + " " + e.results[i][0].transcript).trim(); else live += e.results[i][0].transcript;
+    }
+    $("say").value = (heard + " " + live).trim(); sayFit(); micSays("heard", "speech is heard");
+  };
+  ear.onstart = () => micSays("on", "waiting for sound");
+  ear.onerror = e => {
+    if (e.error === "no-speech" || e.error === "aborted") return;
+    micFault = {"not-allowed": "the browser does not let this page use the microphone (the lock icon in the address bar)",
+      "audio-capture": "no microphone is found", "network": "the browser's speech service cannot be reached (it needs the internet)",
+      "language-not-supported": "this language is not supported by the browser"}[e.error] || e.error;
+    if (e.error !== "network") hearing = false;
+    bar("Mic: " + micFault, "no");
+  };
+  ear.onend = () => { ear = null; if (closing) return micClose.done(); if (hearing) setTimeout(listen, micFault ? 3000 : 200); else listen(); };
+  try { micFault = ""; ear.start(); } catch (e) { ear = null; micSays("off", String(e.message || e)); }
+}
+function micOn() { hearing = true; heard = $("say").value.trim(); listen(); }
+$("mic").onclick = e => { $("mic").blur(); if (closing) return; if (hearing && e.shiftKey) return micDrop(); if (hearing) return micClose(); micOn(); };
+$("say").oninput = () => { if (hearing) { heard = $("say").value.trim(); sayFit(); } };
+let spaceAt = 0;
+const typing = e => (e.target.tagName === "TEXTAREA" && e.target.value.trim() && !hearing) || e.target.tagName === "INPUT" || e.target.tagName === "SELECT";
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && (hearing || closing)) return micDrop();
+  if (e.code !== "Space" || typing(e) || $("mic").disabled) return;
+  e.preventDefault();
+  if (e.repeat || closing) return;
+  if (hearing) { spaceAt = -1; return; }              // on already (a tap left it on): this press ends it
+  spaceAt = performance.now(); micOn();
+});
+document.addEventListener("keyup", e => {
+  if (e.code !== "Space" || typing(e) || !hearing || closing) return;
+  e.preventDefault();
+  if (spaceAt === -1 || performance.now() - spaceAt > 400) micClose();      // held and let go, or the second tap
+});
+
+// ---------------------------------------------------------------- the state: the panel
+function row(name, text) { return `<span>${name}</span><div>${text}</div>`; }
+const esc = s => String(s).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
+function panel() {
+  const s = state, d = s.drone, t = s.target, p = s.pursuit;
+  $("clock").textContent = `${s.run} · ${s.seconds.toFixed(0)} s` + (s.ending ? " · ending" : "");
+  let html = row("doing", esc(s.doing) + (s.flying ? ` · <code>${esc(s.flying.command)}</code>` : "") +
+                 (s.waiting.length ? ` · then ${s.waiting.map(w => esc(w.command)).join(", then ")}` : ""));
+  html += row("drone", d ? `${d.x} east, ${d.y} north, ${d.height} m up · heading ${d.heading ?? "?"}° · ${d.speed ?? "?"} of ${d.speed_max} m/s` : "no position yet");
+  html += row("target", t ? `${t.metres ?? "?"} m away, bearing ${t.bearing ?? "?"}° · ${t.speed ?? "?"} m/s · ${t.in_camera_view ? "in the camera's view" : "not in view"}` : "none");
+  if (p && (p.mode || p.intercepted || p.lost)) html += row("pursuit", [p.mode, p.lap ? "lap " + p.lap : "", p.intercepted ? "intercepted" : "", p.lost ? "lost" : ""].filter(Boolean).map(esc).join(" · "));
+  $("status").innerHTML = html;
+  const live = s.run === "console";
+  document.querySelectorAll("#controls [data-cmd], #lapsGo, #circuitGo").forEach(b => {
+    b.disabled = !live && !["reset_target"].includes(b.dataset.cmd);
+  });
+  for (const [id, value] of [["speed", d && d.speed_max], ["targetSpeed", t && t.speed]])
+    if (document.activeElement !== $(id) && value != null && !$(id).dataset.touched) $(id).value = value;
+}
+["speed", "targetSpeed"].forEach(id => { $(id).oninput = () => { $(id).dataset.touched = "1"; }; $(id).onblur = () => setTimeout(() => { delete $(id).dataset.touched; }, 3000); });
+function talk(lines) {
+  const box = $("talk"), stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  for (const j of lines) {
+    if (j.kind === "model") continue;                  // the model calls' seconds: in the run's journal, not in the chat
+    const el = document.createElement("div");
+    el.className = (j.kind === "chat" ? j.who : j.kind) + (j.state === "failed" ? " failed" : "");
+    el.innerHTML = `<span class="t">${j.t.toFixed(0)} s</span>` + esc(j.kind === "chat" && j.who === "operator" ? "› " + j.text : j.text);
+    box.appendChild(el);
+  }
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+function agentNote(a) {
+  const off = !a || a.status === "off";
+  $("agentNote").textContent = off ? "agent off: " + (a ? a.why : "") + " · the buttons work" : a.status === "thinking" ? "the agent is answering…" : "agent ready · " + a.model;
+  $("sayGo").disabled = off || a.status === "thinking";
+}
+let polling = false;
+async function poll() {
+  if (polling) return; polling = true;
+  try {
+    const got = await api("/api/console?since=" + journalSize);
+    state = got.state;
+    if (got.journal_size < journalSize) $("talk").innerHTML = "";      // another run began
+    talk(got.journal); journalSize = got.journal_size;
+    panel(); agentNote(got.agent);
+    for (const who of ["drone", "target"]) {
+      const o = state[who];
+      now[who] = o ? {goal: E([o.x, o.y, o.height]), heading: o.heading} : null;
+    }
+  } catch (e) { $("clock").textContent = "no connection: " + (e.message || e); }
+  polling = false;
+}
+
+// ---------------------------------------------------------------- the map
+// navigation: left drag turns round a pivot, right drag (or shift) moves the pivot over the ground, the wheel zooms,
+// W A S D / Q E fly; all damped. Chase keeps the pivot on the drone and the view behind it.
+const nav = {
+  goal: null, cur: null, keys: {}, last: performance.now(), follow: false,
+  state(pivot, heading, pitch, range) { return {pivot: G.Cartesian3.clone(pivot), heading, pitch, range}; },
+  set(s) { this.goal = s; if (!this.cur) this.cur = this.state(s.pivot, s.heading, s.pitch, s.range); },
+  offset(local) {
+    const m = G.Transforms.eastNorthUpToFixedFrame(this.goal.pivot);
+    this.goal.pivot = G.Matrix4.multiplyByPoint(m, local, new G.Cartesian3());
+  },
+  install() {
+    viewer.scene.screenSpaceCameraController.enableInputs = false;
+    const el = viewer.scene.canvas;
+    let drag = null;
+    el.addEventListener("contextmenu", e => e.preventDefault());
+    el.addEventListener("pointerdown", e => { drag = {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey}; el.setPointerCapture(e.pointerId); });
+    el.addEventListener("pointerup", e => { drag = null; el.releasePointerCapture(e.pointerId); });
+    el.addEventListener("pointermove", e => {
+      if (!drag || !this.goal || view === "onboard") return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.pan) {
+        const k = this.goal.range * 0.0016, h = this.goal.heading;
+        this.offset(new G.Cartesian3(-dx * k * Math.cos(h) + dy * k * Math.sin(h), dx * k * Math.sin(h) + dy * k * Math.cos(h), 0));
+        this.follow = false;
+      } else {
+        this.goal.heading += dx * 0.005;
+        this.goal.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 3, this.goal.pitch - dy * 0.005));
+      }
+    });
+    el.addEventListener("wheel", e => { e.preventDefault(); if (this.goal) this.goal.range = Math.max(3, Math.min(8000, this.goal.range * Math.exp(e.deltaY * 0.0012))); }, {passive: false});
+    document.addEventListener("keydown", e => { if (!["TEXTAREA", "INPUT", "SELECT"].includes(e.target.tagName)) { this.keys[e.code] = true; this.keys.Shift = e.shiftKey; } });
+    document.addEventListener("keyup", e => { this.keys[e.code] = false; this.keys.Shift = e.shiftKey; });
+    viewer.scene.preRender.addEventListener(() => frame());
+  },
+  tick(dt) {
+    if (!this.goal) return;
+    const k = this.keys, h = this.goal.heading, f = (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0),
+          s = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0), u = (k.KeyE ? 1 : 0) - (k.KeyQ ? 1 : 0);
+    if (f || s || u) {
+      const v = 30 * (k.Shift ? 4 : 1) * dt;
+      this.offset(new G.Cartesian3(v * (f * Math.sin(h) + s * Math.cos(h)), v * (f * Math.cos(h) - s * Math.sin(h)), v * u));
+      if (f || s) this.follow = false;
+    }
+    if (this.follow && now.drone && now.drone.pos) this.goal.pivot = G.Cartesian3.clone(now.drone.pos);
+    const a = 1 - Math.pow(0.002, dt), c = this.cur, g = this.goal;
+    c.pivot = G.Cartesian3.lerp(c.pivot, g.pivot, this.follow ? 1 : a, new G.Cartesian3());
+    let dh = g.heading - c.heading; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+    c.heading += dh * a; c.pitch += (g.pitch - c.pitch) * a; c.range += (g.range - c.range) * a;
+    viewer.camera.lookAt(c.pivot, new G.HeadingPitchRange(c.heading, c.pitch, c.range));
+  },
+};
+const rad = G.Math.toRadians;
+function frame() {
+  const t = performance.now(), dt = Math.min(0.1, (t - nav.last) / 1000); nav.last = t;
+  for (const who of ["drone", "target"]) {             // drawn positions slide to the polled ones
+    const o = now[who];
+    if (!o) continue;
+    o.pos = o.pos ? G.Cartesian3.lerp(o.pos, o.goal, 1 - Math.pow(0.001, dt), new G.Cartesian3()) : G.Cartesian3.clone(o.goal);
+    const kept = trail[who], last = kept[kept.length - 1];
+    if (!last || G.Cartesian3.distance(last, o.pos) > 1.0) { kept.push(G.Cartesian3.clone(o.pos)); if (kept.length > 3000) kept.shift(); }
+  }
+  const d = now.drone;
+  if (view === "onboard" && d && d.pos && state) {      // the drone's camera: its place, heading, tilt, field of view
+    viewer.camera.lookAtTransform(G.Matrix4.IDENTITY);
+    viewer.camera.frustum.fov = rad(Math.max(state.camera.fov, 10) * Math.max(1, viewer.canvas.clientWidth / viewer.canvas.clientHeight / (4 / 3)));
+    viewer.camera.setView({destination: d.pos, orientation: {heading: rad(d.heading || 0), pitch: rad(state.camera.pitch || 0), roll: 0}});
+    return;
+  }
+  if (view === "chase" && d && d.pos && nav.follow) nav.goal.heading = rad(d.heading || 0);
+  nav.tick(dt);
+}
+function setView(v) {
+  view = v;
+  document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === v));
+  if (viewer.camera.frustum.fov) viewer.camera.frustum.fov = rad(60);
+  const centre = now.drone && now.drone.pos && now.target && now.target.pos
+    ? G.Cartesian3.midpoint(now.drone.pos, now.target.pos, new G.Cartesian3()) : now.drone && now.drone.pos || E([0, 0, 0]);
+  nav.follow = false;
+  if (v === "overview") nav.set(nav.state(centre, rad(20), rad(-32), 520));
+  if (v === "top") nav.set(nav.state(centre, rad(0), rad(-89.5), 700));
+  if (v === "chase") { nav.set(nav.state(now.drone && now.drone.pos || centre, rad(now.drone && now.drone.heading || 0), rad(-18), 45)); nav.follow = true; }
+  if (v === "onboard") nav.cur = null;
+}
+document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => { b.blur(); setView(b.dataset.view); });
+
+function draw() {
+  const live = who => new G.CallbackProperty(() => now[who] && now[who].pos || undefined, false);
+  const line = (positions, material, width) => viewer.entities.add({polyline: {positions: new G.CallbackProperty(positions, false), material, width, arcType: G.ArcType.NONE}});
+  const BLUE = G.Color.fromCssColorString("#2b7fff"), RED = G.Color.fromCssColorString("#e53935"), far = Number.POSITIVE_INFINITY;
+  const label = (text, color) => ({text, font: "13px sans-serif", fillColor: G.Color.WHITE, outlineColor: G.Color.BLACK, outlineWidth: 3,
+    style: G.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new G.Cartesian2(0, -18), disableDepthTestDistance: far});
+  viewer.entities.add({position: live("drone"), show: new G.CallbackProperty(() => view !== "onboard", false),
+    point: {pixelSize: 13, color: BLUE, outlineColor: G.Color.WHITE, outlineWidth: 2, disableDepthTestDistance: far}, label: label("drone")});
+  viewer.entities.add({position: live("target"),
+    point: {pixelSize: 13, color: RED, outlineColor: G.Color.WHITE, outlineWidth: 2, disableDepthTestDistance: far}, label: label("target")});
+  line(() => trail.drone.length > 1 ? trail.drone : [], BLUE.withAlpha(0.8), 2);
+  line(() => trail.target.length > 1 ? trail.target : [], RED.withAlpha(0.8), 2);
+  // the drone's nose, and a line to the target while the camera sees it
+  const ahead = (o, metres, turn) => { const h = rad((o.heading || 0) + (turn || 0)), m = G.Transforms.eastNorthUpToFixedFrame(o.pos);
+    return G.Matrix4.multiplyByPoint(m, new G.Cartesian3(metres * Math.sin(h), metres * Math.cos(h), 0), new G.Cartesian3()); };
+  line(() => view !== "onboard" && now.drone && now.drone.pos ? [now.drone.pos, ahead(now.drone, 12)] : [], BLUE, 3);
+  for (const side of [-1, 1])                         // the camera's field of view on the ground plan
+    line(() => view !== "onboard" && now.drone && now.drone.pos && state ? [now.drone.pos, ahead(now.drone, 60, side * state.camera.fov / 2)] : [], BLUE.withAlpha(0.35), 1);
+  line(() => now.drone && now.drone.pos && now.target && now.target.pos && state && state.target && state.target.in_camera_view ? [now.drone.pos, now.target.pos] : [],
+       new G.PolylineDashMaterialProperty({color: G.Color.YELLOW, dashLength: 14}), 2);
+  for (const who of ["drone", "target"])              // a stem to the ground under each
+    line(() => { const o = now[who]; if (!o || !o.pos) return []; const c = G.Cartographic.fromCartesian(o.pos);
+                 return [o.pos, G.Cartesian3.fromRadians(c.longitude, c.latitude, ground)]; }, G.Color.WHITE.withAlpha(0.5), 1);
+  viewer.entities.add({position: E([0, 0, 0]), point: {pixelSize: 9, color: G.Color.WHITE, outlineColor: G.Color.BLACK, outlineWidth: 2, disableDepthTestDistance: far}, label: label("home")});
+}
+async function start(withTiles) {
+  if (withTiles && token) G.Ion.defaultAccessToken = token;
+  viewer = new G.Viewer("cesium", {baseLayerPicker: false, geocoder: false, homeButton: false, sceneModePicker: false,
+    navigationHelpButton: false, animation: false, timeline: false, fullscreenButton: false, infoBox: false,
+    selectionIndicator: false, baseLayer: false});
+  let tiles = null;
+  if (withTiles && token) {
+    try { tiles = await G.createGooglePhotorealistic3DTileset(); viewer.scene.primitives.add(tiles); viewer.scene.globe.show = false; }
+    catch (e) { console.error(e); bar("The 3D tiles did not load (the token?): the map is OpenStreetMap", "no"); }
+  }
+  if (tiles) ground = SETUP.anchor.ground_hae;
+  else {                                              // no token: a flat globe with OpenStreetMap, heights from the ellipsoid
+    viewer.scene.globe.baseColor = G.Color.fromCssColorString("#cfd8c8");
+    try { viewer.imageryLayers.addImageryProvider(new G.OpenStreetMapImageryProvider({url: "https://tile.openstreetmap.org/"})); } catch (e) { console.error(e); }
+  }
+  viewer.resize();
+  nav.install();
+  await poll();
+  for (const who of ["drone", "target"]) if (now[who]) now[who].pos = G.Cartesian3.clone(now[who].goal);
+  draw();
+  setView("overview");
+  setInterval(poll, 200);
+  if (tiles) setTimeout(async () => {                 // the ground's real height under the start point, once the tiles are there
+    try { const got = await viewer.scene.sampleHeightMostDetailed([G.Cartographic.fromDegrees(SETUP.anchor.lon, SETUP.anchor.lat)], [], 0.5);
+          if (got[0] && isFinite(got[0].height)) { ground = got[0].height; trail.drone.length = trail.target.length = 0; } } catch (e) { console.error(e); }
+  }, 4000);
+}
+// the experiment's own picture (OpenGL), beside the map
+$("feedBtn").onclick = () => {
+  const img = $("feed"), on = img.style.display !== "block";
+  img.style.display = on ? "block" : "none"; $("feedBtn").classList.toggle("on", on);
+  img.src = on ? "/video_feed" : "";
+};
+$("feed").onerror = () => { if ($("feed").style.display === "block") { $("feed").style.display = "none"; $("feedBtn").classList.remove("on"); bar("This run serves no GL picture", "no"); } };
+(async () => {
+  SETUP = await api("/api/console/setup");
+  M_LON = M_LAT * Math.cos(SETUP.anchor.lat * Math.PI / 180);
+  SETUP.circuits.forEach(name => $("circuit").add(new Option(name, name)));
+  $("radius").value = SETUP.defaults.circuit_radius_m;
+  listen();
+  if (token) return start(true);
+  const box = $("ask");
+  box.style.display = "block";
+  $("tokenSave").onclick = () => { token = $("tokenInput").value.trim(); if (token) store.set(KEY, token); box.style.display = "none"; start(!!token); };
+  $("tokenSkip").onclick = () => { box.style.display = "none"; start(false); };
+})();
+</script>
+</body>
+</html>

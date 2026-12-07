@@ -21,6 +21,7 @@ import utils_planner_path
 import utils_planner_mission_3d
 import utils_planner_mission_2d
 import utils_UI_Flask
+import utils_console, utils_console_agent
 from utils_missions import MissionManager
 # ----------------------------------------------------------------------------------------------------------------------
 import utils_video_saver
@@ -48,6 +49,8 @@ class Experimentor():
         self.H, self.W = None, None
 
         self.stop_event_SITL_grabber = threading.Event()
+        self.interrupt = False        # set by the operator console: the flight loop being flown returns
+        self.console_mode = False     # True in a --mission console run: the console leads the flight, a landing does not end it
 
         self.prepare_output_folder()
         self.setup_experiment()
@@ -88,8 +91,13 @@ class Experimentor():
         self.UI = None
 
         self.UI = utils_UI_Flask.WebApp(self.config)
+        self.Console = utils_console.Console(self)
+        self.Agent = utils_console_agent.Agent(self.Console)
+        utils_console.install(self.UI.app, self.Console, self.Agent)      # its routes, before the server starts
+        self.UI.console = self.Console
         threading.Thread(target=self.UI.run_web_server).start()
         print('[  UI   ] webapp:', self.UI.get_connection_string())
+        print('[  UI   ] console:', self.UI.get_connection_string() + 'console')
 
         if self.config.do_save_video:
             self.Saver = utils_video_saver.utils_video_saver(self.folder_output_current_experiment)
@@ -323,6 +331,7 @@ class Experimentor():
         return df_det_frame
     # ----------------------------------------------------------------------------------------------------------------------
     def process_key(self, key):
+        self.Console.pump()           # the operator console's commands that are done at once, every frame
         if key is None: return
         self.UI.is_config_updated = True
 

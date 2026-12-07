@@ -29,6 +29,16 @@ class WebApp:
         self._key_lock = threading.Lock()
         self.key = None
         self.sidebar_visible = True
+        self.console = None           # the operator console (utils_console.py), set by the experiment
+        return
+#----------------------------------------------------------------------------------------------------------------------
+    def press(self, key, command=None):
+        # a button of the page: in a console run it is the console's command, in a fixed run the key it always was
+        if command is not None and self.console is not None and self.console.live:
+            self.console.command(command, {}, 'operator')
+        elif key is not None:
+            with self._key_lock:
+                self.key = key
         return
 #----------------------------------------------------------------------------------------------------------------------
     def setup_routes(self):
@@ -40,42 +50,29 @@ class WebApp:
         def video_feed():
             return Response(self.gen_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
 #----------------------------------------------------------------------------------------------------------------------
-        @self.app.route('/mouse_click', methods=['POST'])
-        def mouse_click():
-            x = request.form.get('x')
-            y = request.form.get('y')
-            current_mouse_pos = [int(float(x)), int(float(y))]
-            self.P.update_ROI(current_mouse_pos)
-            return 'Success', 200
-# ----------------------------------------------------------------------------------------------------------------------
         @self.app.route('/button_takeoff', methods=['POST'])
         def button_takeoff():
-            with self._key_lock:
-                self.key = 't'
+            self.press(None, 'takeoff')       # a fixed run takes off by itself; the key t is the target's speed
             return 'Success', 200
     # ----------------------------------------------------------------------------------------------------------------------
         @self.app.route('/button_mission1', methods=['POST'])
         def button_mission1():
-            with self._key_lock:
-                self.key = 'm'
+            self.press('m', 'follow')
             return 'Success', 200
         # ----------------------------------------------------------------------------------------------------------------------
         @self.app.route('/button_land', methods=['POST'])
         def button_land():
-            with self._key_lock:
-                self.key = 'l'
+            self.press('l', 'land')
             return 'Success', 200
         # ----------------------------------------------------------------------------------------------------------------------
         @self.app.route('/button_stop', methods=['POST'])
         def button_stop():
-            with self._key_lock:
-                self.key = 'Clear'
+            self.press('Clear', 'hold')
             return 'Success', 200
         # ----------------------------------------------------------------------------------------------------------------------
         @self.app.route('/button_home', methods=['POST'])
         def button_home():
-            with self._key_lock:
-                self.key = 'h'
+            self.press('h', 'return_home')
             return 'Success', 200
     # ----------------------------------------------------------------------------------------------------------------------
         @self.app.route('/toggle_sidebar', methods=['POST'])

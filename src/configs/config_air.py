@@ -35,7 +35,7 @@ class cnfg_experiment(config_base.cnfg_base):
     tuner_period = 100
     # ==================================================================================================================
     # MISSIONS
-    mission = 'follow_me'              # manual | follow_me | circuit
+    mission = 'follow_me'              # manual | follow_me | circuit | console (commanded live: /console)
     mission_max_duration = 180
     do_party = True
     circuit = None

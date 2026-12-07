@@ -220,7 +220,7 @@ class MissionManager():
         pos = numpy.array(self.parent.position, dtype=float)
         pos[2] = self.parent.config.SITL_target_Z
         self.parent.MissionPlanner3D.activate(self.parent.MissionPlanner3D.mode_hang_at_position, mission_min_duration=3.0, mission_max_duration=20.0, mission_target_static=pos)
-        while not self.parent.MissionPlanner3D.is_complete():
+        while not self.parent.MissionPlanner3D.is_complete() and not self.parent.interrupt:
             time.sleep(0.01)
             self.parent.HB.do_heartbeat()
             self.grab_and_process()
@@ -232,7 +232,7 @@ class MissionManager():
         mission_target_static = numpy.array([0, 0, self.parent.position[2]])
         self.parent.MissionPlanner3D.activate(self.parent.MissionPlanner3D.mode_hang_at_position, mission_min_duration=3.0, mission_max_duration=30,mission_target_static=mission_target_static)
         self.parent.popup_message = self.parent.MissionPlanner3D.mode
-        while not self.parent.MissionPlanner3D.is_complete():
+        while not self.parent.MissionPlanner3D.is_complete() and not self.parent.interrupt:
             time.sleep(0.01)
             self.parent.HB.do_heartbeat()
             self.grab_and_process()
@@ -251,7 +251,8 @@ class MissionManager():
             self.grab_and_process()
 
         self._popup(f'Landing completed {self.parent.HB.get_frame_id()}')
-        self.parent.should_be_closed = True
+        if not self.parent.console_mode:      # the console's session goes on after a landing: it may take off again
+            self.parent.should_be_closed = True
         return
     # ----------------------------------------------------------------------------------------------------------------------
     # ----------------------------------------------------------------------------------------------------------------------
@@ -278,7 +279,7 @@ class MissionManager():
 
         queue_positions = numpy.inf
         last_heartbeat = time.time()
-        while (not self.parent.should_be_closed) and queue_positions > 0 and (time.time() - last_heartbeat < 4000):
+        while (not self.parent.should_be_closed) and (not self.parent.interrupt) and queue_positions > 0 and (time.time() - last_heartbeat < 4000):
             time.sleep(0.01)
             self.parent.HB.do_heartbeat()
             self.parent.TP.tic('communication')
@@ -294,7 +295,7 @@ class MissionManager():
         cnt_hit = 0
         self.parent.MissionPlanner2D.activate(self.parent.MissionPlanner2D.mode_rotate_at_position, mission_min_duration=15, mission_max_duration=self.parent.config.mission_max_duration)
 
-        while (not self.parent.MissionPlanner2D.mission_failed) and (not self.parent.MissionPlanner2D.party) and (not self.parent.should_be_closed):
+        while (not self.parent.MissionPlanner2D.mission_failed) and (not self.parent.MissionPlanner2D.party) and (not self.parent.should_be_closed) and (not self.parent.interrupt):
             time.sleep(0.01)
             self.parent.HB.do_heartbeat()
             self.grab_and_process()
@@ -360,13 +361,28 @@ class MissionManager():
     def run_mission_follow_me(self,n_teleport_cycles=0):
 
         self.ensure_mission_ready()
-        self.parent.do_follow_me = True
         self.parent.MissionPlanner2D.PID.reset_log()
+        self.fly_laps(n_teleport_cycles)
+
+        if not self.parent.should_be_closed:
+            self.stop_all()
+            self.parent.MissionPlanner2D.mode = None
+            self.parent.Controller.update_config(self.parent.config)
+            self.fly_land()
+
+        return
+    # ----------------------------------------------------------------------------------------------------------------------
+    def fly_laps(self, n_teleport_cycles=0, final_lap=True):
+        # the pursuit itself, in the air: n laps with the target put ahead of the drone, then (final_lap) one more
+        # where the target is. The operator console flies it too (utils_console.py), and may interrupt it.
+        self.parent.do_follow_me = True
 
         n = n_teleport_cycles
-        while (n>=0) and (not self.parent.should_be_closed):
+        while (n >= (0 if final_lap else 1)) and (not self.parent.should_be_closed) and (not self.parent.interrupt):
             if n>0:
                 self.fly_to_default_z()
+                if self.parent.interrupt:
+                    break
                 d = numpy.linalg.norm([self.parent.config.SITL_target_X, self.parent.config.SITL_target_Y])
                 # Align target path initial orientation directly away from the drone
                 rotate_deg = int(self.parent.yaws[-1] * 180.0 / numpy.pi - 90.0) % 360
@@ -386,12 +402,11 @@ class MissionManager():
             self.cycle_fly_follow()
             n-=1
 
-        if not self.parent.should_be_closed:
-            self.stop_all()
-            self.parent.MissionPlanner2D.mode = None
-            self.parent.Controller.update_config(self.parent.config)
-            self.fly_land()
-
+        return
+    # ----------------------------------------------------------------------------------------------------------------------
+    def run_mission_console(self):
+        # no fixed mission: the drone waits for the operator console's commands (buttons, a typed or spoken line)
+        self.parent.Console.run()
         return
     # ----------------------------------------------------------------------------------------------------------------------
     def run_mission_manual(self):
